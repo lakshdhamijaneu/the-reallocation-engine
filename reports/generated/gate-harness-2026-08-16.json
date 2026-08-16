@@ -1,0 +1,242 @@
+{
+  "generated": "2026-08-16T18:25:14.202Z",
+  "subject": "scripts/score/role-scorer.mjs",
+  "properties": [
+    {
+      "id": "G1",
+      "name": "a closed liveness gate zeroes the composite for every vote combination",
+      "chapter": "Ch.11 — gates are multipliers",
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "G2",
+      "name": "a closed timeline gate zeroes the composite for every vote combination",
+      "chapter": "Ch.11 — an impossible start date is not a penalty, it is a stop",
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "G3",
+      "name": "a closed gate forces Skip — it cannot be outvoted",
+      "chapter": "Ch.11 — the gate-as-vote bug",
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "G4",
+      "name": "the gate acts multiplicatively: halving a gate halves the composite",
+      "chapter": "Ch.11 — multiplier, not addend",
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "G5",
+      "name": "both gates compose: the composite scales by their product",
+      "chapter": "Ch.11 — Composite = Σ(vote·weight) × liveness × timeline",
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "G6",
+      "name": "a near-dead posting is gated, and a healthy one is not",
+      "chapter": "Ch.16 — a gate with no failure path is decoration",
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "G7",
+      "name": "a profile that does not need sponsorship zeroes the sponsorship weight",
+      "chapter": "Ch.11 — weights are a function of the profile, not constants",
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "G8",
+      "name": "an override without a documented reason is ignored and flagged",
+      "chapter": "Ch.11 — an override without a reason is just ignoring the math",
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "G9",
+      "name": "an override with a reason is applied but the machine call is preserved",
+      "chapter": "Ch.11 — override with a documented reason; keep the arithmetic visible",
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "G10",
+      "name": "every emitted term carries a source label from the allowed vocabulary",
+      "chapter": "Ch.11 — a recommendation you cannot trace to its sources is one to distrust",
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "G13",
+      "name": "a gate can dampen or zero a composite, never amplify it",
+      "chapter": "Ch.11 — liveness and timeline are multipliers, not boosters",
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "G12",
+      "name": "a gate with no evidence is not labelled as though a record produced it",
+      "chapter": "DATA_CONTRACT.md — never print an unsourced number as a fact",
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "G11",
+      "name": "the Ch.11 worked example reproduces, including the ghost posting scoring 0",
+      "chapter": "Ch.11 — the worked example",
+      "pass": true,
+      "failure": null
+    }
+  ],
+  "properties_total": 13,
+  "properties_passed": 13,
+  "mutants": [
+    {
+      "id": "M1",
+      "name": "gate-as-vote: gates become weighted addends instead of multipliers",
+      "why": "the capstone's named build failure (Ch.11/Ch.16)",
+      "applied": true,
+      "killed": true,
+      "killed_by": [
+        "G1",
+        "G2",
+        "G4",
+        "G5",
+        "G8",
+        "G9",
+        "G11"
+      ],
+      "first_failure": "votes(s=0,f=0,q=0) with liveness 0 gave composite 0.15, expected 0"
+    },
+    {
+      "id": "M2",
+      "name": "gates dropped from the composite entirely",
+      "why": "a refactor that forgets the multiplier",
+      "applied": true,
+      "killed": true,
+      "killed_by": [
+        "G1",
+        "G2",
+        "G4",
+        "G5",
+        "G11"
+      ],
+      "first_failure": "votes(s=0,f=0.5,q=0) with liveness 0 gave composite 0.15, expected 0"
+    },
+    {
+      "id": "M3",
+      "name": "gate floor: a gate can never pull the composite below 10%",
+      "why": "a well-meaning \"avoid zeroes\" clamp that destroys the gate",
+      "applied": true,
+      "killed": true,
+      "killed_by": [
+        "G1",
+        "G2",
+        "G11"
+      ],
+      "first_failure": "votes(s=0,f=0.5,q=0) with liveness 0 gave composite 0.015, expected 0"
+    },
+    {
+      "id": "M4",
+      "name": "the timeline gate is dropped from the product",
+      "why": "copy-paste error leaving only one gate applied",
+      "applied": true,
+      "killed": true,
+      "killed_by": [
+        "G2",
+        "G4",
+        "G5"
+      ],
+      "first_failure": "votes(s=0,f=0.5,q=0) with timeline 0 gave composite 0.15, expected 0"
+    },
+    {
+      "id": "M5",
+      "name": "gate_zero lowered to 0, so a near-dead posting is not gated",
+      "why": "threshold drift — the gate stops having a failure path",
+      "applied": true,
+      "killed": true,
+      "killed_by": [
+        "G6"
+      ],
+      "first_failure": "liveness 0.02 (near-dead) was not gated: Skip — \"composite 0.011 < 0.2 — time is better spent elsewhere\""
+    },
+    {
+      "id": "M6",
+      "name": "closed-gate classification removed; only the threshold decides",
+      "why": "the gate still multiplies but stops producing a named Skip reason",
+      "applied": true,
+      "killed": true,
+      "killed_by": [
+        "G3",
+        "G6"
+      ],
+      "first_failure": "liveness=0 produced reason \"composite 0.000 < 0.2 — time is better spent elsewhere\" — it should name the closed gate"
+    },
+    {
+      "id": "M7",
+      "name": "a profile that does not need sponsorship keeps the sponsorship weight",
+      "why": "profile-conditional weighting silently reverts to constants",
+      "applied": true,
+      "killed": true,
+      "killed_by": [
+        "G7"
+      ],
+      "first_failure": "citizen profile kept sponsorship weight 0.35, expected 0"
+    },
+    {
+      "id": "M8",
+      "name": "an override without a documented reason is applied anyway",
+      "why": "the audit trail stops distinguishing judgment from arithmetic",
+      "applied": true,
+      "killed": true,
+      "killed_by": [
+        "G8"
+      ],
+      "first_failure": "a reasonless override was applied"
+    },
+    {
+      "id": "M11",
+      "name": "gate factors are used unclamped, so a bad feed can amplify a score",
+      "why": "a gate that can raise a composite is not a gate -- Ch.11 gives it no amplifying power",
+      "applied": true,
+      "killed": true,
+      "killed_by": [
+        "G13"
+      ],
+      "first_failure": "liveness 1.8 AMPLIFIED the composite 0.555 → 0.999; a gate must never raise a score"
+    },
+    {
+      "id": "M10",
+      "name": "an unchecked gate is relabelled as record-sourced",
+      "why": "absence of evidence printed as evidence — the DATA_CONTRACT violation found by the break attempt",
+      "applied": true,
+      "killed": true,
+      "killed_by": [
+        "G12"
+      ],
+      "first_failure": "a liveness factor that no record produced was labelled \"record\" (multiplier 1)"
+    },
+    {
+      "id": "M9",
+      "name": "source labels stripped from the emitted trace",
+      "why": "the recommendation stops being traceable to record vs model-judgment",
+      "applied": true,
+      "killed": true,
+      "killed_by": [
+        "G10"
+      ],
+      "first_failure": "vote \"sponsorship\" carried source \"unknown\", not in {record, model-judgment, your-input, missing}"
+    }
+  ],
+  "mutants_total": 11,
+  "mutants_killed": 11,
+  "mutants_survived": 0,
+  "mutants_not_applied": 0,
+  "ok": true
+}

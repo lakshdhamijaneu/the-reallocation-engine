@@ -23,6 +23,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 // ───────────────────────────────────────────────────────────────────────────
 // CONFIG — every weight/threshold carries its provenance. Defaults reproduce
@@ -48,7 +49,15 @@ const CONFIG = {
   soft_sponsorship_tiers: ['likely', 'possible', 'unknown'],
 };
 
-const SRC = { record: 'record', model: 'model-judgment', input: 'your-input' };
+const SRC = {
+  record: 'record',
+  model: 'model-judgment',
+  input: 'your-input',
+  // A gate with no evidence behind it still needs a factor to multiply by. That
+  // factor is a DEFAULT, not a reading, and DATA_CONTRACT.md forbids printing it
+  // as though a record produced it. Found by gate-harness property G12.
+  missing: 'missing',
+};
 
 // ── profile-conditional weighting (design doc: weights are a function of the
 //    profile, not constants). If the candidate doesn't need sponsorship, the
@@ -80,11 +89,45 @@ function scoreRole(role, weights, needsSponsor) {
   const voteSum = votes.reduce((s, v) => s + v.p * v.weight, 0);
 
   // gates (multipliers)
-  const liveness = num(role.liveness?.factor) ?? 1;
-  const timeline = num(role.timeline?.factor) ?? 1;
+  //
+  // PROVENANCE FIX (found by scripts/score/gate-harness.mjs, property G12): when a
+  // gate carries no usable factor the scorer defaults it to 1 — i.e. wide open —
+  // and it used to label that default `record`. A posting whose liveness was never
+  // checked therefore scored "gates healthy" with an audit line claiming a record
+  // said so. The DEFAULTING BEHAVIOUR is unchanged here (whether an unchecked gate
+  // should open or close is a maintainer's design decision, not a testing one);
+  // what changes is that the default is now labelled `missing` and surfaced in
+  // `gates_defaulted`, so absence of evidence stops printing as evidence.
+  // RANGE CONTRACT (gate-harness property G13). A gate is a multiplier that can zero or
+  // dampen a composite; Ch.11 gives it no power to AMPLIFY one. The scorer used the
+  // factor unchecked, so a malformed feed sending liveness 1.8 (or 5) multiplied the
+  // composite above what the votes alone justify -- liveness 5 on a 0.555 composite
+  // produced 2.775 and an Apply. Unlike the open-vs-closed default above, there is no
+  // reading of Ch.11 under which a gate should amplify, so this is clamped rather than
+  // escalated. Out-of-range inputs are recorded so the upstream feed can be found.
+  const clampGate = (v) => (v == null ? null : Math.min(1, Math.max(0, v)));
+  const livenessIn = num(role.liveness?.factor);
+  const timelineIn = num(role.timeline?.factor);
+  const livenessRaw = clampGate(livenessIn);
+  const timelineRaw = clampGate(timelineIn);
+  const outOfRange = [];
+  if (livenessIn != null && livenessIn !== livenessRaw) outOfRange.push({ gate: 'liveness', supplied: livenessIn, used: livenessRaw });
+  if (timelineIn != null && timelineIn !== timelineRaw) outOfRange.push({ gate: 'timeline', supplied: timelineIn, used: timelineRaw });
+  const liveness = livenessRaw ?? 1;
+  const timeline = timelineRaw ?? 1;
   const gates = [
-    { key: 'liveness', factor: liveness, source: role.liveness?.source || SRC.record },
-    { key: 'timeline', factor: timeline, source: role.timeline?.source || SRC.input },
+    {
+      key: 'liveness',
+      factor: liveness,
+      defaulted: livenessRaw == null,
+      source: livenessRaw == null ? SRC.missing : (role.liveness?.source || SRC.record),
+    },
+    {
+      key: 'timeline',
+      factor: timeline,
+      defaulted: timelineRaw == null,
+      source: timelineRaw == null ? SRC.missing : (role.timeline?.source || SRC.input),
+    },
   ];
   const gateProduct = gates.reduce((s, g) => s * g.factor, 1);
   const composite = voteSum * gateProduct;
@@ -112,11 +155,20 @@ function scoreRole(role, weights, needsSponsor) {
   }
 
   // human override (Ch.11 §"override with a documented reason")
+  //
+  // BUGFIX (found by scripts/score/gate-harness.mjs, property G8): the emitted
+  // recommendation used to be selected with `overridden && overridden.reason`.
+  // A whitespace-only reason ("   ") is falsy under .trim() — so it correctly
+  // got the "ignored" warning — but the raw string is TRUTHY, so the override
+  // was then applied anyway. The record said ignored and the decision said
+  // Apply. `documented` is now computed once and used for both.
   let overridden = null;
+  let overrideDocumented = false;
   if (role.override && role.override.decision) {
-    if (!role.override.reason || !String(role.override.reason).trim())
-      overridden = { ...role.override, _warning: 'override WITHOUT a documented reason — ignored (Ch.11: that is just ignoring the math)' };
-    else { overridden = role.override; }
+    overrideDocumented = Boolean(role.override.reason && String(role.override.reason).trim());
+    overridden = overrideDocumented
+      ? role.override
+      : { ...role.override, _warning: 'override WITHOUT a documented reason — ignored (Ch.11: that is just ignoring the math)' };
   }
 
   return {
@@ -124,14 +176,16 @@ function scoreRole(role, weights, needsSponsor) {
     company: role.company ?? null,
     title: role.title ?? null,
     composite: Number(composite.toFixed(4)),
-    recommendation: overridden && overridden.reason ? overridden.decision : rec,
+    recommendation: overrideDocumented ? overridden.decision : rec,
     machine_recommendation: rec,
     reason,
     override: overridden,
     trace: {
       votes: votes.map((v) => ({ factor: v.key, value: v.p, weight: v.weight, contribution: Number((v.p * v.weight).toFixed(4)), source: v.source })),
       vote_sum: Number(voteSum.toFixed(4)),
-      gates: gates.map((g) => ({ factor: g.key, multiplier: g.factor, source: g.source })),
+      gates: gates.map((g) => ({ factor: g.key, multiplier: g.factor, source: g.source, defaulted: g.defaulted })),
+      gates_defaulted: gates.filter((g) => g.defaulted).map((g) => g.key),
+      gates_out_of_range: outOfRange,
       gate_product: Number(gateProduct.toFixed(4)),
       arithmetic: `(${votes.map((v) => `${v.p}·${v.weight}`).join(' + ') || '0'}) × ${gates.map((g) => g.factor).join(' × ')} = ${fmt(composite)}`,
     },
@@ -149,7 +203,10 @@ function renderMarkdown(scored, meta) {
   for (const s of scored.sort((a, b) => b.composite - a.composite)) {
     const audit = s.trace.votes.map((v) => `${v.factor} ${v.value}·${v.weight} [${v.source}]`).join('; ') +
       ` × ` + s.trace.gates.map((g) => `${g.factor} ${g.multiplier}[${g.source}]`).join('×');
-    const recCell = s.override && s.override.reason ? `${s.recommendation} ⟵ override` : s.recommendation;
+    // same truthiness trap as the bugfix above: an ignored override must not be
+    // rendered as if it had been applied.
+    const overrideApplied = s.override && !s.override._warning;
+    const recCell = overrideApplied ? `${s.recommendation} ⟵ override` : s.recommendation;
     o.push(`| ${s.company || ''} — ${s.title || s.role_id || ''} | ${fmt(s.composite)} | **${recCell}** | ${s.reason} | ${audit} |`);
   }
   o.push('\n*Every term traces to its source. If you cannot explain a row term-by-term, distrust the recommendation before your confusion (Ch.11).*');
@@ -182,4 +239,16 @@ function main() {
   for (const s of scored) if (s.override?._warning) console.warn(`  ! ${s.company}: ${s.override._warning}`);
 }
 
-main();
+// ───────────────────────────────────────────────────────────────────────────
+// Exported so the gate-behaviour harness (scripts/score/gate-harness.mjs) can
+// exercise the decision core directly instead of re-implementing it. Ch.11's
+// gate semantics are a property of THIS function; a test that reimplements
+// scoreRole would only prove the copy agrees with itself.
+// CLI behaviour is unchanged: main() still runs when this file is executed
+// directly, and does not run when it is imported.
+// ───────────────────────────────────────────────────────────────────────────
+export { scoreRole, applyProfile, renderMarkdown, CONFIG, SRC };
+
+const invokedDirectly =
+  process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (invokedDirectly) main();

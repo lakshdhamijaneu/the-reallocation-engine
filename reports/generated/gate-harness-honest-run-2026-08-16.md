@@ -1,0 +1,248 @@
+# Gate-behaviour harness — verified-data attestation and honest run
+
+**Contribution:** `scripts/score/gate-harness.mjs` (+ `recipes/case-gate-behavior-harness.md`, `scripts/score/gate-harness.card.md`)
+**Subject:** `scripts/score/role-scorer.mjs` — the Bayesian Role Scorer (Ch.11)
+**Run date:** 2026-08-16 · **Operator:** Laksh Dhamija · **Mode:** sample (fictional + `data/examples/` fixtures only)
+**Chapters:** Ch.11 (gates as multipliers, override discipline) · Ch.16 (the build and the honest run)
+
+---
+
+## 1. Verified-vs-inferred boundary
+
+Every value this contribution emits, labelled. The engine's rule is that a number is a record, a script output, or a judgment — and it must say which.
+
+| Emitted field | Where it appears | Classification | Traces to |
+|---|---|---|---|
+| `properties_total`, `properties_passed` | audit `.md`/`.json`, stdout | **script-output** | counted by `runProperties()` over the `PROPERTIES` array in this run |
+| `mutants_total`, `mutants_killed`, `mutants_survived`, `mutants_not_applied` | audit, stdout | **script-output** | counted by `runMutants()`; `killed` is `killers.length > 0` on the same run |
+| `killed_by` (per mutant) | audit table | **script-output** | the IDs of the properties that actually failed against that mutant |
+| `first_failure` (per mutant) | audit | **script-output** | the failing property's own message string |
+| property `pass` / `failure` | audit table | **script-output** | return value of each property's `run(mod)` |
+| `ok` (exit condition) | exit code | **script-output** | `propsPassed === total && survived === 0 && notApplied === 0` |
+| `subject` path | audit header | **script-output** | `path.relative` of the resolved module path |
+| `generated` timestamp | audit header | **script-output** | `new Date().toISOString()` at run time |
+| Fixture role values (`sponsorship.p 0.9`, `fit.p 0.8`, gate factors) | harness fixtures | **your-input** (synthetic) | authored in `gate-harness.mjs`; fictional, no employer |
+| `ch11-roles.json` role values | property G11 | **record** (of the book's worked example) | `data/examples/ch11-roles.json`, tracked in-repo, fictional companies |
+| `CONFIG.weights`, `apply_threshold`, `gate_zero` | read by properties | **record** (Ch.11) / **[VERIFY]** | `role-scorer.mjs` CONFIG, which marks `role_quality` and `consider_floor` as unpinned |
+| "zero tests under `scripts/`; 45 Python test functions elsewhere" | recipe, card, PR, portfolio | **script-output** | `git ls-tree -r upstream/main --name-only` + `grep -cE "^\s*def test_"` per file: 22 + 4 + 19 = 45, all under `data/80-days-to-stay/ats-scripts/tests/`; 0 under `scripts/`; 0 files matching `*.{test,spec}.{js,mjs,ts,tsx}`. **An earlier draft of this table classified "the repo shipped zero test files" as script-output. That was false** — the command behind it used JS-only patterns and could not see Python tests. Corrected after a blind review; see §6. |
+| "the gate-as-vote bug is the named build failure" | recipe, card | **external-source** | the assignment brief and Ch.11/Ch.16 |
+| Whether a failed property is a scorer bug or a harness bug | — | **model-inference / human judgment** | **not emitted as a fact.** The tool prints the failure and stops; §4 records who decided and why |
+| Whether an unchecked gate *should* open or close | — | **missing** | no record in this repo settles it; deliberately left to a maintainer |
+| `gates_out_of_range` (G13 contract check) | audit, scorer trace | **script-output** | emitted when a supplied gate factor falls outside [0,1]; Ch.11 gives a gate no amplifying power, so the factor is clamped and the original recorded rather than silently normalised |
+
+**What is enforced, precisely.** `npm run score:gates:docs` regenerates the audit, re-runs `npm run doctor`, and performs the documented break — then requires every count in the recipe, card, portfolio, RUN_LOG, package README and this report to match one of those live results, or else to sit in a sentence explicitly marked as history. There is no list of permitted values to add a stale number to.
+
+**What it does not cover, stated because the previous version of this paragraph overclaimed twice.** It checks counts, `G`/`M` identifiers, and the diff's file count. It does not check prose claims that carry no number, it does not verify that a described behaviour matches the code, and its historical-marker test is a keyword match that a carelessly-worded sentence can satisfy by accident — one did, and I found it only by injecting a defect and watching the check pass. The first version of this checker was worse than useless: it carried a hand-written allowlist containing, by name, the exact stale values a reviewer had just flagged, so the class could never be caught again. Four of five known defects walked straight through it. That allowlist is gone; the current version was tested by re-injecting all eight known defects and catching all eight.
+
+## 2. Ethics gate
+
+**(a) Privacy — PASS.**
+
+```
+$ git status --porcelain
+ M package.json
+ M scripts/score/role-scorer.mjs
+?? output/resumes/
+?? recipes/case-gate-behavior-harness.md
+?? reports/generated/gate-harness-2026-08-16.json
+?? reports/generated/gate-harness-2026-08-16.md
+?? scripts/score/gate-harness.card.md
+?? scripts/score/gate-harness.mjs
+
+$ git status --porcelain | awk '{print $2}' | grep -c "data/ats"
+0
+```
+
+No `data/ats/` path and no `private/` path appears in the change set. `output/resumes/` is pre-existing generated output from an earlier contribution and is **not** staged. The harness reads exactly two things from disk: its own source and `data/examples/ch11-roles.json`. It has no network access and no third-party dependencies.
+
+**(b) Honesty — PASS.** The harness emits only values it counted during the run it is reporting. It has no field that could misrepresent status: it reports a mutation score rather than a pass badge precisely because a badge lets a suite that tests nothing look identical to a suite that tests everything. Where it cannot decide something — scorer bug vs harness bug — it prints the failure and exits non-zero rather than guessing.
+
+```
+$ npm run doctor
+SUMMARY
+  environment: ✓ runnable
+  recipes: 43/43 carry lifecycle frontmatter — all tracked
+  next: continue
+```
+
+## 3. Plausibility audit (before trusting the output)
+
+Sanity checks run *before* reading the harness result as meaningful:
+
+| Check | Expectation from Ch.11 | Observed |
+|---|---|---|
+| Does a ~0 sponsorship collapse the composite? | yes, under a profile that needs sponsorship | `household-nonsponsor` → Skip; sponsorship contributes `0 × 0.35` |
+| Does a ghost posting get **gated**, not merely down-weighted? | yes — composite exactly 0, reason names the gate | `ghost-posting` → composite `0`, `gated: liveness ≈ 0.000` |
+| Does the scorer's own CLI still behave? | unchanged by this contribution | `✓ scored 5 roles → Apply 2 · Consider 1 · Skip 2 (skip 40%)` — identical before and after |
+| Is the suite's baseline sound before mutation results mean anything? | all properties pass on the shipped scorer | **NO on the first run** — see §4.1 |
+
+The fourth row is why the plausibility audit exists. The first run reported `mutation score 9/9, none survived`, which looks like a perfect result and was worthless: a property was failing against the real scorer, and that same property then "killed" every mutant for a reason that had nothing to do with the mutation.
+
+## 4. The honest run
+
+### 4.1 First run — the harness failed against the shipped scorer
+
+*The transcript below is the state at that time: nine mutants, eleven properties. Both counts have since grown.*
+
+```
+$ node scripts/score/gate-harness.mjs
+  FAIL  G8  an override without a documented reason is ignored and flagged
+         ↳ a reasonless override was applied
+  → 10/11 passed
+  → mutation score 9/9, none survived
+✗ FAILED — see the lines above
+```
+
+**Judged a scorer bug, not a harness bug** — by me, and recorded here because the tool explicitly refuses to make that call. The defect:
+
+```js
+// before
+if (!role.override.reason || !String(role.override.reason).trim())
+  overridden = { ...role.override, _warning: 'override WITHOUT a documented reason — ignored ...' };
+...
+recommendation: overridden && overridden.reason ? overridden.decision : rec,
+```
+
+An override whose `reason` is whitespace (`"   "`) is falsy under `.trim()`, so it correctly received the "ignored" warning — but the raw string is **truthy**, so `overridden && overridden.reason` selected the override anyway. **The audit record said the override was ignored and the decision applied it.** Fixed by computing `overrideDocumented` once and using it for both, plus the same truthiness trap in the markdown renderer's `⟵ override` cell.
+
+`M8` now re-injects exactly that defect, so the suite cannot lose the ability to catch it.
+
+### 4.2 Break attempt — trying to make my own contribution produce a wrong answer
+
+The mutation library only contains bugs I thought of. So I attacked the harness directly: **find an input where the scorer recommends something dangerous and every property still passes.**
+
+Found one on the second attempt — a role with no `liveness` field at all:
+
+```
+$ node -e "...scoreRole({sponsorship:{p:0.9},fit:{p:0.8},timeline:{factor:0.9}})"
+liveness field ABSENT:
+  composite      = 0.4995
+  recommendation = Apply
+  reason         = composite 0.499 ≥ 0.3, gates healthy
+  gate trace     = [{"factor":"liveness","multiplier":1,"source":"record"},...]
+```
+
+**A posting whose liveness was never checked is recommended Apply, with the reason `gates healthy`, and an audit line claiming `liveness 1 [record]` — when no record produced that 1.** It is the scorer's `?? 1` default. Absence of evidence was printing as evidence, which is the precise failure the verified-data contract exists to prevent, sitting inside the component that is supposed to enforce it. All of the properties that existed at that point — eleven of them — passed while this was true.
+
+**What I changed, and what I deliberately did not.** I fixed the *label*: a defaulted gate is now `source: "missing"` and is surfaced in `trace.gates_defaulted`. That is unambiguous under `DATA_CONTRACT.md` and changes no recommendation. I did **not** change the default from open to closed, even though I think it is probably wrong, because that flips real Apply/Skip decisions on any pipeline where the scanner has not run — a maintainer's design decision, not a testing contribution's. It is raised in the PR as the open question.
+
+Property `G12` and mutant `M10` now pin the honest labelling.
+
+### 4.3 Second break attempt — against the mutation score itself
+
+If a mutant's anchor stops matching, a naive harness would quietly test fewer mutants and report a *higher* score as it drifted. I checked this by shipping the G8 fix, which moved the exact line `M8` was keyed to:
+
+*The transcript below is from that earlier run, when the library held nine mutants:*
+
+```
+  ERROR   M8  an override without a documented reason is applied anyway
+         ↳ anchor matched 0 times (need exactly 1) — mutant not applied
+  → mutation score 7/9, 1 SURVIVED
+```
+
+It reported `ERROR` and failed the run rather than silently shrinking the denominator. That behaviour was designed in, and this is the run that exercised it.
+
+The same run also surfaced a genuine hole in my own suite: **`M5` survived.** Property G6 read `CONFIG.gate_zero` *from the module under test*, so when the mutant lowered the threshold to 0, the property lowered with it and passed. A test that re-derives its expectation from its subject cannot fail. G6 now pins absolute liveness probes (0.02 near-dead, 0.9 healthy) and asserts the configured threshold still sits between them.
+
+And the fix for that created a third instance: adding `M10` made every `9/9` and `11/11` in the recipe and card wrong inside one commit — failure mode **F3**, which I had written into the card two hours earlier. I corrected the prose and believed that closed it. §4.4a is what happened next.
+
+### 4.4 Final run
+
+```
+$ npm run score:gates
+gate-harness — subject: scripts/score/role-scorer.mjs
+
+PROPERTIES (against the shipped scorer)
+  PASS  G1   a closed liveness gate zeroes the composite for every vote combination
+  PASS  G2   a closed timeline gate zeroes the composite for every vote combination
+  PASS  G3   a closed gate forces Skip — it cannot be outvoted
+  PASS  G4   the gate acts multiplicatively: halving a gate halves the composite
+  PASS  G5   both gates compose: the composite scales by their product
+  PASS  G6   a near-dead posting is gated, and a healthy one is not
+  PASS  G7   a profile that does not need sponsorship zeroes the sponsorship weight
+  PASS  G8   an override without a documented reason is ignored and flagged
+  PASS  G9   an override with a reason is applied but the machine call is preserved
+  PASS  G10  every emitted term carries a source label from the allowed vocabulary
+  PASS  G12  a gate with no evidence is not labelled as though a record produced it
+  PASS  G11  the Ch.11 worked example reproduces, including the ghost posting scoring 0
+  → 13/13 passed
+
+MUTANTS (each must be killed — a survivor is a hole in the suite)
+  KILLED  M1   gate-as-vote: gates become weighted addends instead of multipliers
+         ↳ caught by G1, G2, G4, G5, G8, G9, G11
+  ...
+  → mutation score 11/11, none survived
+
+✓ gate behaviour holds, and the suite detects every injected regression
+```
+
+### 4.4a The one my own instrument printed
+
+Two rounds of review after §4.3, a blind reviewer diffed the *generated audit* against its own header and found this at `scripts/score/gate-harness.mjs:520`, inside `renderAudit()`:
+
+*The offending literal, as it stood before the fix:*
+
+```js
+o.push('- **That the mutant library is complete.** Mutation score is measured against
+        the nine regressions listed above ... and a 9/9 score must not be read as ...');
+```
+
+Every other figure in that function is interpolated from the `report` object. This one was a string literal, so the committed audit at that point said **9/9** on line 55 while saying **10/10** on line 7. I had corrected the stale counts in the recipe and the card after §4.3 and written that the JSON was "now the only place counts are authored." It was not. The tool was still authoring one by hand.
+
+This is failure mode **F3 — contract violation** from my own card, committed by the instrument whose stated purpose is catching exactly that, and the card even names the procedure that would have found it: *"regenerate the audit and diff the counts against any number quoted in prose."* I wrote that procedure down and did not run it against the audit itself.
+
+Fixed by interpolation, with a comment at the site forbidding a hand-typed count in that function again.
+
+### 4.4b And the baseline claim was wrong
+
+The same review found that "the repository shipped zero test files" — the sentence that opens the gap in the recipe, the RUN_LOG, the PR and the portfolio piece — is **false**. The command behind it,
+
+```bash
+find . -path ./node_modules -prune -o \( -name "*.test.*" -o -name "*.spec.*" -o -name test -type d \) -print
+```
+
+really does return empty, but those are JavaScript-shaped patterns and cannot match Python's `tests/` directory or `test_*.py` naming. `data/80-days-to-stay/ats-scripts/tests/` holds **45 test functions** (22 + 4 + 19). I measured the baseline I was claiming to improve with an instrument that could not see it, which is the same error as §4.2 one level up: a check that returns a reassuring result about a property it is not measuring.
+
+The corrected claim is narrower and still carries the argument: **zero tests under `scripts/`, no JavaScript test file anywhere, nothing covering the decision core.**
+
+### 4.5 Metric readout
+
+| Metric | Value | Counted by |
+|---|---|---|
+| Test files under `scripts/` before this branch | **0** | `git ls-tree -r upstream/main --name-only \| grep '^scripts/.*test'` |
+| Properties asserted / passing | **13 / 13** | `properties_total`, `properties_passed` |
+| Mutation score | **11 / 11** | `mutants_killed` / `mutants_total` |
+| Mutants that survived | **0** | `mutants_survived` |
+| Mutants that failed to apply | **0** | `mutants_not_applied` |
+| Live defects found in the shipped scorer | **2**, plus 1 contract-hardening fix counted separately (see below) | §4.1 (override truthiness), §4.2 (defaulted gate labelled `record`) |
+| Python test functions already in the repo (none covering `scripts/`) | **45** | 22 + 4 + 19 across `data/80-days-to-stay/ats-scripts/tests/` |
+| Holes found in my own suite | **1** | §4.3 (`M5` survived; G6 read its subject's config) |
+| Scorer behaviour change for documented overrides | **none** | `✓ scored 5 roles → Apply 2 · Consider 1 · Skip 2`, identical before and after |
+
+The gate-as-vote mutant, when applied, reports:
+
+```
+votes(s=0,f=0,q=0) with liveness 0 gave composite 0.15, expected 0
+```
+
+A dead posting, zero votes across the board, and a composite of 0.15 — that is the bug this contribution exists to keep out, caught in the first property.
+
+### 4.6 A count I am deliberately not inflating
+
+The diff contains a third change to the scorer that could be presented as a third defect: gate factors were used unclamped, so a feed sending `liveness: 5` produced a composite of 2.775 and an Apply. Ch.11 gives a gate no power to amplify, so this is out of contract on any reading, and `G13`/`M11` now hold it.
+
+I count it as **contract hardening, not a found defect**, and the metric table above says two rather than three. The distinction: defects 1 and 2 were behaviours a real pipeline would hit with well-formed data, and the harness surfaced them. This one requires a malformed upstream feed, and I went looking for it deliberately after the first two. Calling it a third live defect would make the headline better and the claim weaker. Someone could reasonably score it either way — which is why it is labelled here rather than folded silently into a count.
+
+## 5. What the machine could not know
+
+- **Whether any of these postings is real.** Every fixture here is fictional or from the book's worked example. The harness proves a liveness factor of 0 zeroes the composite; it has no idea whether a given posting is alive. That is Ch.8's scanner, and a wrong liveness reading flows through a perfectly-behaved gate without tripping a single property.
+- **Whether the weights are right.** `role_quality: 0.0` is marked `[VERIFY]` in the scorer — unpinned by Ch.11 and by the design doc — which means the Ch.9 role-quality signal currently contributes nothing to any recommendation. The harness asserts the arithmetic is applied consistently. It cannot tell you the arithmetic is the right arithmetic, and no test can.
+- **Whether an unchecked gate should open or close.** §4.2 found the scorer treats a missing liveness reading as fully live. I judged the *labelling* a contract violation and fixed it; I judged the *default* a design decision and left it. A maintainer who disagrees is not contradicted by any evidence in this repo, because the repo contains none either way.
+- **Whether the mutant library is complete.** 11/11 covers eleven regressions somebody thought of. The twelfth bug is not covered, and the honest reading of a perfect mutation score is "the suite catches what I imagined," not "the scorer is correct." Every defect found in this work was found by writing a *new* probe, never by the existing suite going red on its own.
+- **Whether a failed property is the scorer's fault or mine.** The tool prints the failure and stops. On the first run it was the scorer; a lazier operator could equally have deleted property G8 and shipped a green board. Nothing in the code prevents that. The only thing standing between this harness and a comfortable lie is the person running it.
+
+---
+
+**Attestation.** Every figure in this report is either produced by `npm run score:gates` (property and mutant counts, per-mutant results, the break output) or is named with the command that produced it — `git ls-tree` and a per-file `grep -c` for the 45 Python test functions, `npm run doctor` for the recipe count, `git diff` for the file count. `npm run score:gates:docs` re-runs the first three and fails on drift. The two defects in §4.1 and §4.2 are real defects in the shipped scorer, found by this contribution, and both are now covered by a property and a mutant. The judgments in §4.1, §4.2 and §5 are mine and are labelled as judgments. Nothing here is self-certified by the tool: the tool reports counts, and a human signs the reading.
+
+— Laksh Dhamija, 2026-08-16
