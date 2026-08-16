@@ -39,34 +39,181 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..', '..');
 
+
+// Markdown hard-wraps a paragraph over several lines, so one sentence can begin
+// on one line and finish on the next. Scanning line by line therefore split
+// sentences in half and made a historical marker invisible to the number it
+// qualified -- clause-bleed's mirror image: not too much context, too little.
+// Join wrapped prose into logical lines, keeping the line number it starts on.
+// Fences, blank lines, headings and table rows end a join; a list marker starts
+// a new logical line rather than being stranded on its own.
+function joinWrapped(lines) {
+  const out = []; let buf = null, inFence = false;
+  lines.forEach((line, i) => {
+    const flush = () => { if (buf) { out.push(buf); buf = null; } };
+    if (/^\s*```/.test(line)) { flush(); out.push({ text: line, line: i + 1 }); inFence = !inFence; return; }
+    if (inFence || !line.trim() || /^\s*(\||#|>)/.test(line)) { flush(); out.push({ text: line, line: i + 1 }); return; }
+    if (/^\s*([-*+]\s|\d+\.\s)/.test(line)) { flush(); buf = { text: line, line: i + 1 }; return; }
+    if (buf) buf.text += ' ' + line; else buf = { text: line, line: i + 1 };
+  });
+  if (buf) out.push(buf);
+  return out;
+}
+
+
+// ── Transcript re-execution ───────────────────────────────────────────────
+// The loudest claim in this contribution is that a pasted transcript is a claim
+// about what a command printed, and that those claims rot. Two of the ones this
+// package shipped had rotted -- a "Final run" fence listing twelve properties
+// under a 13/13 footer, and a change-set paste of eleven paths under a sentence
+// saying thirteen. Pattern-matching the numbers around a fence could not see
+// either. So the fences are re-executed and diffed.
+//
+// Only read-only commands on an explicit allowlist are run: a document is data,
+// and nothing in it should be able to execute an arbitrary shell line.
+const TRANSCRIPT_ALLOW = [
+  /^git diff upstream\/main\.\.\.HEAD --name-only$/,
+  /^git diff upstream\/main\.\.\.HEAD --name-only \| grep -cE "\^\(data\/ats\/\|private\/\)"$/,
+  /^grep -rilE "@\(gmail\|northeastern\|yahoo\|outlook\)\\\." \$\(git diff upstream\/main\.\.\.HEAD --name-only\) \| wc -l$/,
+  /^npm run score:gates$/,
+  /^npm run doctor$/,
+  /^npm run verify$/,
+  /^node scripts\/score\/gate-harness\.mjs$/,
+  /^find \. -path \.\/node_modules -prune -o .*-print$/,
+];
+
+// `npm run X` prints a two-line banner before the script's own output. Nobody
+// pastes it, so strip it before diffing rather than demanding it be pasted.
+const stripNpmBanner = (t) => t.replace(/^\s*>\s+\S+@\S+\s+\S+\n\s*>\s+.*\n/, '');
+
+function reexecuteTranscripts(label, lines, problems, fenceIsHistorical) {
+  let i = 0;
+  while (i < lines.length) {
+    if (!/^\s*```/.test(lines[i])) { i++; continue; }
+    const open = i; let j = i + 1;
+    while (j < lines.length && !/^\s*```/.test(lines[j])) j++;
+    const body = lines.slice(open + 1, j);
+    i = j + 1;
+    if (!body.length || !/^\$ /.test(body[0])) continue;         // not a transcript
+    if (fenceIsHistorical(open)) continue;                        // prose says it is history
+
+    // Split into (command, expected-output) pairs.
+    const pairs = []; let cur = null;
+    // Shell line-continuations belong to the command, not to its output; and a
+    // `$` line that is only a comment ("# no output") is annotation, not a command.
+    const joined = [];
+    for (const line of body) {
+      if (joined.length && /\\$/.test(joined[joined.length - 1])) {
+        joined[joined.length - 1] = joined[joined.length - 1].replace(/\\$/, '') + ' ' + line.trim();
+      } else joined.push(line);
+    }
+    for (const line of joined) {
+      if (/^\$\s*#/.test(line)) continue;
+      if (/^\$\s/.test(line)) { if (cur) pairs.push(cur); cur = { cmd: line.replace(/^\$\s*/, '').trim(), out: [] }; }
+      else if (cur) cur.out.push(line);
+    }
+    if (cur) pairs.push(cur);
+
+    for (const { cmd, out } of pairs) {
+      if (!TRANSCRIPT_ALLOW.some((re) => re.test(cmd))) {
+        problems.push([label, open + 1,
+          (cmd.includes('...')
+            ? `pasted transcript runs an elided command (\`${cmd}\`), which by construction cannot be re-executed`
+            : `pasted transcript runs \`${cmd}\`, which is not on the re-execution allowlist`) + ' ' +
+          `- add it to the allowlist or mark the fence as history; an unverifiable transcript is a claim, not evidence`]);
+        continue;
+      }
+      let actual;
+      try {
+        actual = execFileSync('bash', ['-lc', cmd], { cwd: REPO, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+      } catch (e) { actual = ((e.stdout || '') + (e.stderr || '')).toString(); }
+      actual = stripNpmBanner(actual);
+      const norm = (t) => t.replace(/\r/g, '').split('\n').map((l) => l.trim()).filter(Boolean);
+      const wl = norm(out.join('\n')), gl = norm(actual);
+      if (!wl.length) continue;
+
+      // An excerpt must SAY it is an excerpt: a line of "..." marks the elision.
+      // Without one, the paste claims to be the whole output and is compared as
+      // such -- otherwise dropping the last two lines of a transcript would pass.
+      const isExcerpt = wl.some((l) => /^\s*(\.\.\.|…)\s*$/.test(l));
+      let mismatch = null;
+      if (!isExcerpt) {
+        const k = wl.findIndex((l, n) => l !== gl[n]);
+        if (k !== -1 || wl.length !== gl.length) {
+          const d = k === -1 ? Math.min(wl.length, gl.length) : k;
+          mismatch = `(${wl.length} line(s) pasted, ${gl.length} produced; first difference at line ${d + 1}: ` +
+            `pasted ${JSON.stringify(wl[d] ?? null)}, live ${JSON.stringify(gl[d] ?? null)})`;
+        }
+      } else {
+        // Each block between elisions must appear as a contiguous run, in order.
+        const blocks = []; let b = [];
+        for (const l of wl) { if (/^\s*(\.\.\.|…)\s*$/.test(l)) { if (b.length) blocks.push(b); b = []; } else b.push(l); }
+        if (b.length) blocks.push(b);
+        let from = 0;
+        for (const blk of blocks) {
+          let at = -1;
+          for (let p = from; p + blk.length <= gl.length; p++) {
+            if (blk.every((l, q) => l === gl[p + q])) { at = p; break; }
+          }
+          if (at === -1) { mismatch = `(excerpt block starting ${JSON.stringify(blk[0])} appears nowhere in the live output)`; break; }
+          from = at + blk.length;
+        }
+      }
+      if (mismatch) {
+        problems.push([label, open + 1, `pasted output of \`${cmd}\` no longer matches a live run ` + mismatch]);
+      }
+    }
+  }
+}
+
 const DOCS = [
+  'README.md',
   'recipes/case-gate-behavior-harness.md',
   'scripts/score/gate-harness.card.md',
-  'reports/generated/gate-harness-honest-run-2026-08-16.md',
-  'reports/generated/gate-harness-portfolio-piece.md',
+  'reports/gate-harness-honest-run-2026-08-16.md',
+  'reports/gate-harness-portfolio-piece.md',
   'reports/generated/gate-harness-2026-08-16.md',
   'logs/RUN_LOG.md',
 ];
 // The submission package lives outside the repo but quotes the same numbers.
-const PKG = path.join(os.homedir(), 'Desktop/capstone-submission');
+// The submission package is a local artifact of one machine. Hardcoding a path
+// under $HOME/Desktop made `npm run score:gates:docs` fail for every other
+// clone of this repository -- a merge blocker in a script a maintainer inherits.
+// It is opt-in now: set CAPSTONE_PACKAGE_DIR to check a package, or leave it
+// unset and the repository checks stand on their own.
+const PKG = process.env.CAPSTONE_PACKAGE_DIR ||
+  path.join(os.homedir(), 'Desktop', 'capstone-submission');
+const PKG_PRESENT = fs.existsSync(PKG);
 // EVERY prose file in the shipped package, not just its README. The package is
 // what the grader actually reads; checking one of its eleven files and calling
 // the documents covered was the largest hole in the previous version.
-const EXTRA = ['README.md', 'PORTFOLIO-PIECE.md', 'ATTESTATION-AND-HONEST-RUN.md',
+const EXTRA = !PKG_PRESENT ? [] : ['README.md', 'PORTFOLIO-PIECE.md', 'ATTESTATION-AND-HONEST-RUN.md',
   'case-gate-behavior-harness.md', 'gate-harness.card.md', 'generated-audit.md']
   .map((f) => path.join(PKG, f));
 
 // A non-current count is legitimate only as history. These markers must appear
 // in the SAME sentence. This is a context test, not a value allowlist.
 const HISTORICAL_MARKER =
-  /\b(earlier|previously|before|used to|no longer|at (that|the) (time|point)|first run|prior|originally|then reported|was wrong|had been|stale|superseded|an earlier draft|stopped|stated at the time|historic\w*)\b/i;
+  // "before", "prior" and "stopped" are ordinary words, not claims about time.
+  // "...12/12 before you touch anything" is a present-tense claim that used to be
+  // waved through. A marker now has to actually assert that the value is history.
+  /\b(earlier|previously|used to|no longer|at (that|the) (time|point)|(on|the) (its |the )?first run|originally|then reported|was wrong|had been|now stale|superseded|an earlier (draft|version)|stated at the time|at the time of writing|historic\w*|this is history|pre-fix|before the [\w.]{0,12} ?(fix|change)|prior to the [\w.]{0,12} ?(fix|change))\b/i;
 
-const WORD = { 9: 'nine', 10: 'ten', 11: 'eleven', 12: 'twelve', 13: 'thirteen', 14: 'fourteen' };
+// The old map ran nine..fourteen, so "eight properties" and "twenty mutants"
+// were both outside it and both slipped. One..thirty now, in both directions.
+const WORD = {};
+const WORDS = ['one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve',
+  'thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty','twenty-one',
+  'twenty-two','twenty-three','twenty-four','twenty-five','twenty-six','twenty-seven','twenty-eight',
+  'twenty-nine','thirty'];
+WORDS.forEach((w, k) => { WORD[k + 1] = w; });
+const WORD_VALUE = (w) => WORDS.indexOf(String(w).toLowerCase()) + 1;
 
 function run(cmd, args) {
   try {
@@ -100,8 +247,38 @@ function main() {
   const doctor = run('npm', ['run', 'doctor']);
   const dm = doctor.match(/recipes:\s*(\d+)\/(\d+)/);
   const recipeCount = dm ? `${dm[1]}/${dm[2]}` : null;
+  const doctorTotal = dm ? Number(dm[2]) : -1;
+
+  // ── 2c. the doc-checker's own self-test score ────────────────────────────
+  // Not re-run here (that would recurse). Instead the recorded result is keyed
+  // to a hash of the suite; if the suite changed, the record is stale and any
+  // score quoted from it is unsupported.
+  let selfTestCaught = null, selfTestTotal = null, selfTestStale = null;
+  const stPath = path.join(REPO, 'reports/generated/doc-checker-selftest.json');
+  const stSrc  = path.join(REPO, 'scripts/score/check-doc-counts.injections.mjs');
+  const asChild = process.env.DOC_CHECK_SELFTEST_CHILD === '1';
+  if (!asChild && fs.existsSync(stPath) && fs.existsSync(stSrc)) {
+    const rec = JSON.parse(fs.readFileSync(stPath, 'utf8'));
+    const sha = createHash('sha256').update(fs.readFileSync(stSrc, 'utf8')).digest('hex').slice(0, 12);
+    if (rec.suite_sha !== sha) {
+      selfTestStale = 'the recorded self-test result predates the current injection suite'
+        + ' - run: npm run score:gates:selftest';
+    } else {
+      if (rec.stale) {
+        selfTestStale = `the recorded self-test ran with ${rec.stale} stale anchor(s), so its score is not comparable`
+          + ' - repair the anchors and re-run: npm run score:gates:selftest';
+      } else { selfTestCaught = rec.caught; selfTestTotal = rec.total; }
+    }
+  }
+
+  // ── 2b. the Python-test baseline, measured rather than remembered ────────
+  // "45 Python test functions" was prose nobody re-counted; 46 slipped through.
+  const nPy = Number(run('bash', ['-c',
+    "grep -rhoE '^ *def test_[A-Za-z0-9_]+' data/80-days-to-stay/ats-scripts/tests/ 2>/dev/null | wc -l"]).trim());
+
 
   const CURRENT = new Set([`${PP}/${P}`, `${MK}/${M}`]);
+
   if (recipeCount) CURRENT.add(recipeCount);
 
   // ── the reproduce section quotes what happens when the scorer is BROKEN on
@@ -131,6 +308,32 @@ function main() {
     (recipeCount ? ` · doctor recipes ${recipeCount}` : '') + '\n');
 
   const problems = [];
+
+  // ── 1b. the committed audits must EQUAL a fresh regeneration ─────────────
+  // Counting numbers inside the audit could not see a rewritten `killed_by`
+  // list or a tampered JSON field. Comparing whole artifacts can. Only the
+  // timestamp may differ -- it is the one field a regeneration must change.
+  {
+    const stampless = (t) => t.replace(/"generated_at":\s*"[^"]*"/g, '"generated_at":"-"')
+                              .replace(/\b\d{4}-\d{2}-\d{2}T[\d:.]+Z\b/g, '-');
+    const pairs = [
+      ['reports/generated/gate-harness-2026-08-16.md', auditMd],
+      ['reports/generated/gate-harness-2026-08-16.json', jsonPath],
+    ];
+    for (const [rel, fresh] of pairs) {
+      const shipped = path.join(REPO, rel);
+      if (!fs.existsSync(shipped) || !fs.existsSync(fresh)) continue;
+      if (stampless(fs.readFileSync(shipped, 'utf8')) !== stampless(fs.readFileSync(fresh, 'utf8'))) {
+        problems.push([rel, 0, 'the committed audit differs from a fresh regeneration by more than its timestamp']);
+      }
+      const pkg = path.join(PKG, 'generated-audit' + path.extname(rel));
+      if (fs.existsSync(pkg) && stampless(fs.readFileSync(pkg, 'utf8')) !== stampless(fs.readFileSync(fresh, 'utf8'))) {
+        problems.push([`generated-audit${path.extname(rel)} (package)`, 0,
+          'the shipped audit differs from a fresh regeneration by more than its timestamp']);
+      }
+    }
+  }
+  if (selfTestStale) problems.push(['(self-test)', 0, selfTestStale]);
   const files = [...DOCS.map((d) => [d, path.join(REPO, d)]), ...EXTRA.map((f) => [path.basename(f) + ' (package)', f])];
 
   for (const [label, abs] of files) {
@@ -145,34 +348,106 @@ function main() {
       text = text.slice(mine);
     }
     const all = text.split('\n');
+    reexecuteTranscripts(label, all, problems,
+      // Only the line that introduces the fence may mark it as history. A
+      // three-line lookback meant a paragraph honestly disclosing a PAST mistake
+      // exempted the CURRENT transcript printed beneath it -- the disclosure
+      // bought amnesty for the thing it was disclosing.
+      (openIdx) => {
+        for (let k = openIdx - 1; k >= 0 && openIdx - k <= 2; k--) {
+          if (!all[k].trim()) continue;
+          // The LAST sentence before the fence is the one that introduces it.
+          // Testing the whole paragraph meant a lead sentence disclosing a past
+          // mistake exempted the current transcript printed underneath.
+          const ss = sentences(all[k]).filter((x) => x.trim());
+          return HISTORICAL_MARKER.test(ss.length ? ss[ss.length - 1] : all[k]);
+        }
+        return false;
+      });
     // A fenced transcript cannot carry a marker inside its own sentence -- it is
     // machine output. It is annotated by the prose that introduces it, so a fence
     // inherits "historical" from the three lines above its opening delimiter.
     // This is still a context test: the document must SAY the transcript is old.
     let fenceHistorical = false, inFence = false;
-    all.forEach((line, i) => {
+    joinWrapped(all).forEach((entry) => {
+      const line = entry.text, i = entry.line - 1;
       if (/^\s*```/.test(line)) {
         if (!inFence) fenceHistorical = all.slice(Math.max(0, i - 3), i).some((l) => HISTORICAL_MARKER.test(l));
         inFence = !inFence;
         return;
       }
-      for (const sent of sentences(line)) {
+      // Markdown emphasis and Unicode fraction slashes are invisible to a reader
+      // and fatal to a regex: **12**/**11** and 13⁄13 both walked through a check
+      // that 12/11 and 13/13 would have failed. Flatten before scanning.
+      const flat = (t) => t.replace(/[*_`~]+/g, '').replace(/[\u2044\u2215\uFF0F]/g, '/');
+      for (const rawSent of sentences(line)) {
+        const sent = flat(rawSent);
         const historical = HISTORICAL_MARKER.test(sent) || (inFence && fenceHistorical);
         // score-shaped tokens, spaced or not. Fences are NOT skipped.
         for (const m of sent.matchAll(/(?<![\w.\/-])(\d{1,3})\s*\/\s*(\d{1,3})(?![\w.\/-])/g)) {
           const tok = `${m[1]}/${m[2]}`;
           if (CURRENT.has(tok)) continue;
-          if (BROKEN.has(tok) && /break|broken|drops? to|on purpose|deliberat|mutation|fail/i.test(sent)) continue;
+          // The break-state values (6/13, 8/11) are legitimate only in a sentence
+          // that is explicitly ABOUT the documented break. The trigger list used to
+          // include "mutation" and "fail", which appear in every sentence quoting a
+          // mutation score -- so the headline could be falsified to 8/11 anywhere.
+          if (BROKEN.has(tok) && /\b(documented break|break attempt|on purpose|deliberat\w*|broken copy|sed\b)/i.test(sent)) continue;
           // An inverted ratio used to be skipped as "a date". But 12/11 is not a
           // date, it is an impossible score, and skipping it let one through.
           // Only skip when it really looks like a date (d/m or m/d).
-          if (Number(m[1]) > Number(m[2]) && Number(m[1]) <= 31 && Number(m[2]) <= 12) continue;
+          // A ratio may be a date (8/16). But if the denominator is one of the
+          // live totals, it is a score, and 12/11 is an impossible one. Skipping
+          // every inverted pair as "a date" let 12/11 through.
+          const denomIsTotal = [P, M, doctorTotal].includes(Number(m[2]));
+          if (!denomIsTotal && Number(m[1]) > Number(m[2]) && Number(m[1]) <= 31 && Number(m[2]) <= 12) continue;
           if (historical) continue;                              // allowed only as stated history
           problems.push([label, i + 1,
             `"${m[0]}" is not a current value (${[...CURRENT].join(', ')}) and its sentence carries no historical marker`]);
         }
+        // "each mutant carries one real regression" and "three were demanded by a
+        // property" are not claims about the size of the suite. A total is plural,
+        // is at least five, and does not sit in a distributive clause.
+        const notATotal = /\b(each|per|carries|carrying|demanded|apiece|exit code)\b/i.test(sent);
+        // Digit form as well as word form: "12 mutants" used to slip because
+        // only nine..fourteen were covered.
+        // The self-test score, quoted in words, checked against the recorded run.
+        // It is deliberately not written as a ratio: a bare N/M would have to be
+        // a "current value" for the ratio check, and the two scores are unrelated.
+        if (!asChild && /\b(caught|planted|injection)/i.test(sent)) {
+          for (const m of sent.matchAll(/\b(nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen)\b/gi)) {
+            const n = ['','','','','','','','','','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen'].indexOf(m[1].toLowerCase());
+            if (n !== selfTestCaught && n !== selfTestTotal && !HISTORICAL_MARKER.test(sent)) {
+              problems.push([label, i + 1, `self-test sentence says "${m[1]}" but the recorded run is ` +
+                (selfTestCaught == null ? 'absent - run npm run score:gates:selftest' : `${selfTestCaught} caught of ${selfTestTotal}`)]);
+            }
+          }
+        }
+        // A ratio expressed as a percentage was unchecked entirely.
+        for (const m of sent.matchAll(/\b(\d{1,3})\s*%\s+of\s+((?:\w+\s+){0,3}?)(propert\w+|mutants?|regressions?|invariants?)/gi)) {
+          const want = /propert|invariant/i.test(m[3]) ? P : M;
+          const pct = Math.round(100 * (/propert|invariant/i.test(m[3]) ? PP / P : MK / M));
+          if (Number(m[1]) !== pct && !HISTORICAL_MARKER.test(sent)) {
+            problems.push([label, i + 1, `says "${m[0].trim()}" but the live figure is ${pct}% (${/propert|invariant/i.test(m[3]) ? PP : MK} of ${want})`]);
+          }
+        }
+        for (const m of sent.matchAll(/\b(\d{1,3})\s+Python test functions?\b/g)) {
+          if (Number(m[1]) !== nPy && !HISTORICAL_MARKER.test(sent)) {
+            problems.push([label, i + 1, `says "${m[0]}" but a live count finds ${nPy}`]);
+          }
+        }
+        for (const m of sent.matchAll(/\b(\d{1,3})\s+((?:\w+\s+){0,3}?)(propert(?:ies)|mutants|regressions|invariants|assertions|gate checks|scenarios)\b/gi)) {
+          if (notATotal) continue;
+          if (/\bfiles?\b/i.test(m[2])) continue;
+          if (Number(m[1]) < 5) continue;
+          const want = /propert|invariant/i.test(m[3]) ? P : M;
+          if (Number(m[1]) !== want && !HISTORICAL_MARKER.test(sent)) {
+            problems.push([label, i + 1, `says "${m[0].trim()}" but the harness has ${want}`]);
+          }
+        }
         // Allow up to three intervening words: "twelve gate properties" used to slip.
-        for (const m of sent.matchAll(/\b(nine|ten|eleven|twelve|thirteen|fourteen)\s+((?:\w+\s+){0,3}?)(propert\w+|mutants?|regressions?|invariants?)/gi)) {
+        for (const m of sent.matchAll(new RegExp(String.raw`\b(${WORDS.join('|')})\s+((?:\w+\s+){0,5}?)(propert(?:ies)|mutants|regressions|invariants|assertions|gate checks|scenarios)`, 'gi'))) {
+          if (notATotal) continue;
+          if (WORD_VALUE(m[1]) < 5) continue;
           const want = /propert|invariant/i.test(m[3]) ? P : M;
           if (m[1].toLowerCase() !== WORD[want] && !historical) {
             problems.push([label, i + 1, `"${m[0].trim()}" — expected ${WORD[want]} (${want})`]);
@@ -204,7 +479,12 @@ function main() {
       // the same clause-bleed bug fixed in the slash check above and left here.
       // It was live: the package README's only file-count claim sat in a
       // paragraph containing "previously", so the check exempted it.
-      for (const sent of sentences(line)) {
+      // Markdown emphasis and Unicode fraction slashes are invisible to a reader
+      // and fatal to a regex: **12**/**11** and 13⁄13 both walked through a check
+      // that 12/11 and 13/13 would have failed. Flatten before scanning.
+      const flat = (t) => t.replace(/[*_`~]+/g, '').replace(/[\u2044\u2215\uFF0F]/g, '/');
+      for (const rawSent of sentences(line)) {
+        const sent = flat(rawSent);
         // Only sentences actually talking about the change set. "0 files matching
         // *.test.*" is a statement about the test baseline, not about the diff.
         if (!/\b(diff|PR|pull request|branch|change ?set|contribution|commit)\b/i.test(sent)) continue;
