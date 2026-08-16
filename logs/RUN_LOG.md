@@ -155,14 +155,71 @@ private emails, or sensitive application notes.
 
 - **Recipe:** case-gate-behavior-harness v0.1.0 (new; status RUNNABLE-SAMPLE)
 - **Inputs:** `npm run score:gates -- --audit reports/generated/gate-harness-2026-08-16.md`; fixtures = `data/examples/ch11-roles.json` (Ch.11 worked example, fictional) + synthetic roles built in the harness. No private data, no `data/ats/`, no network.
-- **Outputs:** `reports/generated/gate-harness-2026-08-16.{md,json}`, `reports/generated/gate-harness-honest-run-2026-08-16.md` (attestation + honest run), `scripts/score/gate-harness.mjs`, `scripts/score/gate-harness.card.md`, `npm run score:gates`
-- **Gap closed:** the repository has **zero tests under `scripts/`** and no JavaScript test file anywhere; nothing covered the decision core. (Correction, after blind review: an earlier version of this entry said "zero test files" full stop. That was false — `data/80-days-to-stay/ats-scripts/tests/` holds 45 Python test functions. The `find` behind the claim used JS-only patterns and could not see them.) Ch.11's central claim about the decision core is structural — liveness and timeline are multipliers, not addends — and nothing checked it. The harness asserts 13 properties and then runs 11 mutants (deliberately broken scorer copies) to prove the properties would notice the regression coming back.
-- **Result:** properties 13/13 · mutation score 11/11 · survivors 0 · not-applied 0 · exit 0. Scorer CLI unchanged: `✓ scored 5 roles → Apply 2 · Consider 1 · Skip 2 (skip 40%)` before and after.
+- **Outputs:** `reports/generated/gate-harness-2026-08-16.{md,json}`, `reports/gate-harness-honest-run-2026-08-16.md` (attestation + honest run), `scripts/score/gate-harness.mjs`, `scripts/score/gate-harness.card.md`, `npm run score:gates`
+- **Gap closed:** the repository has **zero tests under `scripts/`** and no JavaScript test file anywhere; nothing covered the decision core. (Correction, after blind review: an earlier version of this entry said "zero test files" full stop. That was false — `data/80-days-to-stay/ats-scripts/tests/` holds 45 Python test functions. The `find` behind the claim used JS-only patterns and could not see them.) Ch.11's central claim about the decision core is structural — liveness and timeline are multipliers, not addends — and nothing checked it. The harness asserts 16 properties and then runs 14 mutants (deliberately broken scorer copies) to prove the properties would notice the regression coming back.
+- **Result:** properties 16/16 · mutation score 14/14 · survivors 0 · not-applied 0 · exit 0. Scorer CLI unchanged: `✓ scored 5 roles → Apply 2 · Consider 1 · Skip 2 (skip 40%)` before and after.
 - **Found — live defect 1 (override truthiness).** First run failed property G8 against the shipped scorer: an override whose `reason` is whitespace received the "ignored" warning and was then **applied anyway**, because the emitted recommendation was selected with `overridden && overridden.reason` — falsy under `.trim()`, truthy on its own. The record said ignored; the decision said Apply. Fixed (`overrideDocumented` computed once, used for both the recommendation and the `⟵ override` render cell). Mutant `M8` re-injects it.
 - **Found — live defect 2 (defaulted gate labelled as a record).** Deliberate break attempt: a role with **no `liveness` field at all** scored `Apply 0.4995`, reason `gates healthy`, trace `liveness 1 [record]` — but no record produced that 1; it is the `?? 1` default. Absence of evidence printing as evidence, inside the component meant to enforce the opposite. Fixed the **label only**: defaulted gates now carry `source: "missing"` and appear in `trace.gates_defaulted`. **Deliberately did not change the default from open to closed** — that flips real Apply/Skip decisions wherever the scanner has not run, and is a maintainer's design call. Property `G12` + mutant `M10` pin the labelling. Raised as the open question in the PR.
 - **Found — hole in my own suite.** The first mutation run had `M5` **surviving**: property G6 read `CONFIG.gate_zero` *from the module under test*, so when the mutant lowered the threshold the property lowered with it. A test that re-derives its expectation from its subject cannot fail. G6 now pins absolute probes (0.02 near-dead, 0.9 healthy) and asserts the configured threshold sits between them.
-- **Verified:** exit codes captured without pipes; `reports/generated/gate-harness-2026-08-16.json` parses (`python3 -m json.tool`); anchor-drift path exercised for real — the G8 fix moved `M8`'s anchor and the run reported `ERROR ... anchor matched 0 times` and failed, rather than silently shrinking the denominator; mutants written to `mkdtemp` and removed in a `finally` (no `/tmp/gate-harness-*` left); `npm run verify` + `npm run doctor` green (43/43 recipes tracked, same 4 pre-existing warnings as baseline).
+- **Verified:** exit codes captured without pipes; `reports/generated/gate-harness-2026-08-16.json` parses (`python3 -m json.tool`); anchor-drift path exercised for real — the G8 fix moved `M8`'s anchor and the run reported `ERROR ... anchor matched 0 times` and failed, rather than silently shrinking the denominator; mutants written to `mkdtemp` and removed in a `finally` (no `gate-harness-*` directory left in `os.tmpdir()`, which on this platform is not `/tmp` — the earlier form of this check looked in `/tmp` and could therefore never fail); `npm run verify` + `npm run doctor` green (43/43 recipes tracked, same 4 pre-existing warnings as baseline).
 - **Scorer edits, sanctioned and bounded (5):** `export` block, `main()` guard (CLI unchanged on direct run, silent on import), the G8 bugfix, the G12 provenance fix, and the G13 range clamp — gate factors are clamped to [0,1] and out-of-range inputs recorded in `trace.gates_out_of_range`, since Ch.11 gives a gate no power to amplify a composite. No weight, threshold, or classification logic touched.
 - **Third review round — the prose, not the tool.** A blind grader found the instrument clean (no hand-typed count anywhere in `renderAudit()`) and the documents around it stale: five mutation scores left at the pre-`M11` value, a regression count still spelled out in the old number, a reproduce instruction quoting a properties result that no run produces, and a pasted `doctor` transcript one recipe higher than this branch reports. Also: the summary line previously printed a mutation score with "none survived" while three mutant anchors had failed to apply, which reads clean when it is not.
-- **Fixed structurally, not by hand.** Added `scripts/score/check-doc-counts.mjs` (`npm run score:gates:docs`): it reads the generated audit JSON as the source of truth, diffs every count quoted in the recipe, card, attestation, portfolio and this log against it, verifies every `G`/`M` id named in prose exists in the code, and flags any property or mutant that exists but is described in no document. It found five more problems on first run than the manual sweep had. Historical figures are allowlisted individually with a stated reason rather than silently skipped. The mutation summary now names unapplied anchors on the same line as the score.
-- **Open issues:** whether an unchecked gate should open or close is unresolved and is a maintainer decision, not a testing one. `role_quality: 0.0` remains `[VERIFY]` — the Ch.9 signal still contributes nothing to any recommendation. The mutant library covers eleven regressions somebody thought of; a perfect mutation score is not evidence the scorer is correct. Every defect above was found by writing a *new* probe, never by the existing suite going red on its own.
+- **Fixed structurally, not by hand.** Added `scripts/score/check-doc-counts.mjs` (`npm run score:gates:docs`): it reads the generated audit JSON as the source of truth, diffs every count quoted in the recipe, card, attestation, portfolio and this log against it, verifies every `G`/`M` id named in prose exists in the code, and flags any property or mutant that exists but is described in no document. It found five more problems on first run than the manual sweep had. Historical figures were previously allowlisted individually with a stated reason. That design is gone: an allowlist is a place to write down the exact value a reviewer just flagged, and it was, so the checker now has no list of permitted values at all — a non-current number must sit in a sentence that says it is history. The mutation summary now names unapplied anchors on the same line as the score.
+- **Open issues:** whether an unchecked gate should open or close is unresolved and is a maintainer decision, not a testing one. `role_quality: 0.0` remains `[VERIFY]` — the Ch.9 signal still contributes nothing to any recommendation. The mutant library covers fourteen regressions somebody thought of; a perfect mutation score is not evidence the scorer is correct. Every defect above was found by writing a *new* probe, never by the existing suite going red on its own.
+
+**Later the same day — the checker got audited too.** `npm run score:gates:selftest` plants fourteen defects
+in the documents and requires `check-doc-counts.mjs` to report each one. On its first run it previously
+caught only ten of them. The four it missed then were live holes: the file-count check read the whole line where the slash check correctly read the sentence,
+so a claim sharing a paragraph with the word "previously" was exempt; inverted ratios were skipped wholesale
+as dates, letting an impossible score through; counts written in digits rather than words went unchecked; and
+the Python-test baseline was a number nobody re-measured. All four fixed; the suite now catches thirteen, and the recorded result is written to `reports/generated/doc-checker-selftest.json`. The fourteenth is a
+valid identifier substituted for another valid identifier, which an existence check cannot see by
+construction; it is documented in the card and the attestation rather than closed.
+
+Two smaller things the self-test caught in itself, both worth recording because they are the same failure
+class the harness exists to name: an early version previously scored the checker as catching every single injection while it was in fact throwing
+`ReferenceError` on every run — a crash was being counted as a catch — and one injection anchor went stale
+the moment the file count changed, silently turning that attack into a no-op. A crash is now a miss, and an
+unmatched anchor is an ERROR that fails the run.
+
+A fifth defect in the checker surfaced with no injection involved: it flagged a RUN_LOG sentence whose
+qualifying phrase sat one line above the number, because the scanner read physical lines and Markdown
+hard-wraps paragraphs. Every context test in the checker had been operating on sentence fragments.
+Paragraphs are now joined before scanning.
+
+**An independent adversarial review then found the two worst things in this contribution, and both were transcripts.**
+Attestation §4.4, the section headed "Final run", previously pasted a property table one row short of the total it claimed underneath it — output no run
+has ever produced. The ethics-gate paste in §2 listed eleven paths and concluded
+in the surrounding prose that the change set was thirteen files, in the very paragraph that criticises an earlier
+version of itself for pasting a stale snapshot. Neither was catchable by counting numbers near a fence, which is
+all the checker did.
+
+Both transcripts are now captured output. More usefully, `check-doc-counts.mjs` **re-executes** pasted
+transcripts: a fence whose first line begins with `$ ` has its commands run against an allowlist of read-only
+forms and its output diffed. Excerpts must say they are excerpts with a `...` line; a command that cannot be
+re-executed must be marked as history or it fails the run. This converts the loudest claim in the contribution —
+that a pasted transcript is a claim that rots — from an assertion into a gate with a failure path.
+
+The same review ran nineteen attacks on the checker and only one was caught. The rest are now closed: Markdown
+emphasis and Unicode fraction slashes made a ratio invisible to the regex meant to read it; the amnesty for the
+documented break state was triggered by the word "mutation", which appears in every sentence quoting a mutation
+score, so the headline could have been falsified anywhere in the corpus; the JSON audit — the artifact the *agent*
+consumer reads — was not checked at all while the human's copy was; a fabricated `killed_by` list of valid
+identifiers passed; the repository's own README was unscanned; percentages, word forms outside nine-to-fourteen,
+and nouns outside a four-word whitelist all slipped. The audits are now compared whole against a fresh
+regeneration rather than scanned for numbers.
+
+**The suite was also missing four realistic regressions**, one of them the same class as the defect this
+contribution is proudest of finding. `G10` checked that every provenance label is *in* the allowed vocabulary;
+a label that is valid but **wrong** — a model judgment re-emitted as `record` — passed it. Decision thresholds
+and per-channel weights were uncovered entirely: the Apply boundary could move from 0.30 to 0.90, or the
+sponsorship weight from 0.35 to 0.30, with every gate property still green. `G14`, `G15` and `G16` close those,
+each pinned to absolute values rather than to `CONFIG`, and `M12`, `M13` and `M14` prove they fire. Sixteen
+properties, fourteen mutants.
+
+Two further corrections from the same review. A mutant that fails to parse was being **counted as killed** on
+the reasoning that it "cannot ship" — but it was detected by the parser, not by the property suite, which put an
+inflation path directly into the headline number. It is now reported STILLBORN and fails the run. And both new
+npm scripts hardcoded a path under `$HOME/Desktop`, so they failed on any other machine; the package location is
+opt-in through `CAPSTONE_PACKAGE_DIR` and its absence now shrinks the self-test denominator instead of aborting
+the run.
