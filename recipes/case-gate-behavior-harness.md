@@ -15,7 +15,7 @@ The Bayesian Role Scorer is the engine's decision core: it turns upstream eviden
 Before this recipe, nothing in the repository checked that the gates still behaved like gates. This recipe runs `npm run score:gates`, which does two things:
 
 1. **Properties** — 17 invariants asserted against the shipped scorer.
-2. **Mutants** — 15 deliberately broken copies of the scorer, each carrying one real regression (starting with the gate-as-vote bug the book names). A property suite that does not *kill* every mutant is decoration by the same standard it enforces.
+2. **Mutants** — 19 deliberately broken copies of the scorer, each carrying one real regression (starting with the gate-as-vote bug the book names). A property suite that does not *kill* every mutant is decoration by the same standard it enforces.
 
 The mutation score is the honest output: it measures whether the tests would notice the bug coming back, which passing tests on correct code cannot tell you.
 
@@ -31,6 +31,15 @@ Read in this order, before running anything.
 | 2 | `scripts/score/gate-harness.card.md` | The human card: what the harness can and cannot verify, and its five failure modes. |
 | 3 | `scripts/score/role-scorer.mjs` header comment | The subject under test. The `Composite = (Σ vote·weight) × liveness × timeline` line is the property being defended. |
 | 4 | `reports/generated/gate-harness-<date>.md` | The most recent audit, if one exists. Read the audit before proposing new work (`_shared.md` rule 4). |
+
+## Proposed additions
+
+Deliberately not built, and why each is a decision rather than an omission:
+
+- **[TODO] Force Skip when a gate has no reading at all.** The harness makes the provenance honest — the trace says `missing`, the reason says the gate was never checked — but an unchecked posting still scores as though it were live. Closing a defaulted gate flips real Apply/Skip decisions on any pipeline where the Ch.8 scanner has not run. That is a maintainer's call, and it is the open question on the pull request.
+- **[TODO] Give `role_quality` a weight.** It ships at `0.0` and is marked `[VERIFY]` in the scorer, which means one of three evidence channels contributes nothing to any recommendation. `G16` pins the shipped value so the placeholder cannot drift silently; it does not claim the value is right. Fixing it needs a number from Ch.9 that nobody has produced.
+- **[TODO] Validate the gate *inputs*.** Every property here is about arithmetic downstream of a liveness reading. Whether the reading is true belongs to the scanner, and a wrong reading flows through a perfectly-behaved gate without tripping anything in this file.
+- **[TODO] Semantic checks in the documentation checker.** It verifies counts, identifiers, kill attributions and re-executable transcripts. A prose sentence that makes a false claim carrying no number — "the harness refuses to run on a dirty tree" — passes. Catching that needs a tool that understands behaviour, not a tool that counts.
 
 ## Source Inventory
 
@@ -109,7 +118,7 @@ The harness writes nothing else. It does not modify the scorer, and mutants are 
 | Check | Command | Expected |
 |---|---|---|
 | Properties pass | `npm run score:gates -- --properties` | exit `0`, `17/17 passed` |
-| Mutants killed | `npm run score:gates -- --mutants` | exit `0`, `mutation score 15/15, none survived` (includes `M11`, which unclamps gate factors so a malformed feed could amplify a composite; killed by `G13`) |
+| Mutants killed | `npm run score:gates -- --mutants` | exit `0`, `mutation score 19/19, none survived` (includes `M11`, which unclamps gate factors so a malformed feed could amplify a composite; killed by `G13`) |
 | Audit parses | `python3 -m json.tool reports/generated/gate-harness-<date>.json` | parses |
 | Counts agree | audit `properties_passed` == `properties_total`; `mutants_killed` == `mutants_total` | true |
 | Subject CLI unaffected | `npm run score -- data/examples/ch11-roles.json --out-dir /tmp/rs` | `✓ scored 5 roles` |
@@ -144,9 +153,9 @@ Do not log private paths, employer names beyond the fictional fixtures, or anyth
 
 ## What This Recipe Can and Cannot Verify
 
-**Can verify.** That a gate can only dampen or zero a composite and never amplify one (factors clamped to [0,1], out-of-range inputs recorded rather than silently normalised); that the gate arithmetic in `scoreRole` is multiplicative; that a closed gate forces Skip across all 27 vote combinations tested; that the profile-conditional weighting fires; that an undocumented override is ignored *and* flagged; that every emitted term carries a source label; that the Ch.11 worked example reproduces; and that a gate with no evidence behind it is not labelled as record-sourced; and that the property suite detects fifteen named regressions.
+**Can verify.** That a gate can only dampen or zero a composite and never amplify one (factors clamped to [0,1], out-of-range inputs recorded rather than silently normalised); that the gate arithmetic in `scoreRole` is multiplicative; that a closed gate forces Skip across all 27 vote combinations tested; that the profile-conditional weighting fires; that an undocumented override is ignored *and* flagged; that every emitted term carries a source label; that the Ch.11 worked example reproduces; and that a gate with no evidence behind it is not labelled as record-sourced; and that the property suite detects nineteen named regressions.
 
-**Cannot verify.** Whether the gate *inputs* are true — a liveness factor of 0.0 zeroes the composite correctly whether or not the posting is actually dead; that is Ch.8's scanner, and a wrong input flows through a perfectly-behaved gate. Whether the weights are *right* — `role_quality: 0.0` is marked `[VERIFY]` in the scorer and remains an open authorial decision; the harness asserts consistency, not correctness. And whether the mutant library is *complete* — 15/15 is measured against fifteen regressions somebody thought of, and must not be read as "the scorer is correct."
+**Cannot verify.** Whether the gate *inputs* are true — a liveness factor of 0.0 zeroes the composite correctly whether or not the posting is actually dead; that is Ch.8's scanner, and a wrong input flows through a perfectly-behaved gate. Whether the weights are *right* — `role_quality: 0.0` is marked `[VERIFY]` in the scorer and remains an open authorial decision; the harness asserts consistency, not correctness. And whether the mutant library is *complete* — 19/19 is measured against nineteen regressions somebody thought of, and must not be read as "the scorer is correct."
 
 ## Provenance
 

@@ -410,6 +410,19 @@ const PROPERTIES = [
       // the code currently ships, and says so, rather than dressing a placeholder
       // as a chapter-pinned constant. If a maintainer gives role_quality weight,
       // this property is SUPPOSED to fail: that is the conversation it forces.
+      // Per-vote arithmetic, not just the total: rounding a contribution to one
+      // decimal place left every composite check passing while the audit line a
+      // human reads became wrong.
+      const detail = mod.scoreRole(role({
+        sponsorship: { p: 0.7, tier: 'Proven', source: 'record' },
+        fit: { p: 0.4, source: 'model-judgment' },
+      }), w, needsSponsor);
+      for (const v of detail.trace.votes) {
+        const want = v.value * v.weight;
+        if (Math.abs(v.contribution - want) > 1e-9) {
+          return `${v.factor} reports contribution ${v.contribution} but ${v.value} x ${v.weight} = ${want}`;
+        }
+      }
       const expected = { sponsorship: 0.35, fit: 0.30, role_quality: 0.0 };
       for (const [key, want] of Object.entries(expected)) {
         const got = only(key);
@@ -444,9 +457,25 @@ const PROPERTIES = [
         }
       }
       // a soft TIMELINE demotes too, and a healthy role is not demoted
-      const soft = mod.scoreRole(role({ timeline: { factor: 0.5, source: 'your-input' } }), w, needsSponsor);
-      if (soft.composite >= 0.30 && soft.machine_recommendation !== 'Consider') {
-        return `a timeline of 0.5 scored ${soft.composite} and gave ${soft.machine_recommendation}, expected Consider`;
+      // A soft TIMELINE demotes too. The earlier fixture used a gate of 0.5 on the
+      // default votes, giving 0.2775 -- below the Apply band, so it reached Consider
+      // through the Consider-band branch and the guard `composite >= 0.30` short-
+      // circuited the assertion entirely. It could never fail: F1, vacuous green,
+      // inside the property suite that names F1. Votes are maxed so the composite
+      // clears 0.30 with a soft timeline, and the guard is now an assertion.
+      const soft = mod.scoreRole(role({
+        sponsorship: { p: 1, tier: 'Proven', source: 'record' },
+        fit: { p: 1, source: 'model-judgment' },
+        timeline: { factor: 0.55, source: 'your-input' },
+      }), w, needsSponsor);
+      if (soft.composite < 0.30) {
+        return `the soft-timeline fixture scored ${soft.composite}, below the Apply band — the fixture cannot test the demotion`;
+      }
+      if (soft.machine_recommendation !== 'Consider') {
+        return `a timeline of 0.55 scored ${soft.composite} and gave ${soft.machine_recommendation}, expected Consider`;
+      }
+      if (!/soft spot/i.test(soft.reason)) {
+        return `a soft timeline was demoted but the reason does not say why: "${soft.reason}"`;
       }
       const healthy = mod.scoreRole(role(), w, needsSponsor);
       if (healthy.machine_recommendation !== 'Apply') {
@@ -496,6 +525,24 @@ const PROPERTIES = [
       // The trace was fixed and the sentence a human reads was not: a defaulted
       // gate still produced "gates healthy". Fixing one field and leaving the
       // adjacent one is how this defect survived its own fix.
+      // BOTH gates. This property carried the same asymmetry G14 was already
+      // corrected for: it made a claim about "a gate" and checked one of the two.
+      // The timeline twin of the defect this whole contribution is built on was
+      // therefore invisible -- relabelling the defaulted timeline gate as `record`
+      // passed every property in the suite.
+      for (const gate of ['liveness', 'timeline']) {
+        const absent = mod.scoreRole(role({ [gate]: undefined }), w, needsSponsor);
+        const g = absent.trace.gates.find((x) => x.factor === gate);
+        if (!g) return `${gate} vanished from the trace when its field was absent`;
+        if (g.source !== 'missing') {
+          return `${gate} had no evidence but the trace labels it "${g.source}" — no record produced that factor`;
+        }
+        if (!g.defaulted) return `${gate} was defaulted but is not flagged as defaulted in the trace`;
+        if (!(absent.trace.gates_defaulted || []).includes(gate)) {
+          return `${gate} was defaulted but does not appear in trace.gates_defaulted`;
+        }
+        if (g.multiplier !== 1) return `${gate} defaulted to ${g.multiplier}; the documented default is 1`;
+      }
       {
         const noLive = mod.scoreRole(role({ liveness: undefined }), w, needsSponsor);
         if (noLive.machine_recommendation === 'Apply' && /gates healthy/i.test(noLive.reason)) {
@@ -539,6 +586,34 @@ const PROPERTIES = [
 // harness exists to prevent).
 // ───────────────────────────────────────────────────────────────────────────
 const MUTANTS = [
+  {
+    id: 'M16',
+    name: 'the defaulted timeline gate is labelled as though a record produced it',
+    why: 'the mirror of the defect this contribution found on the liveness gate',
+    find: "      source: timelineRaw == null ? SRC.missing : (role.timeline?.source || SRC.input),",
+    replace: "      source: role.timeline?.source || SRC.record,",
+  },
+  {
+    id: 'M17',
+    name: 'an absent timeline gate defaults to 0 instead of 1',
+    why: 'a silent default change turns every unchecked posting into a Skip',
+    find: '  const timeline = timelineRaw ?? 1;',
+    replace: '  const timeline = timelineRaw ?? 0;',
+  },
+  {
+    id: 'M18',
+    name: 'the soft-timeline half of the demotion is removed',
+    why: 'half a guard is the hardest kind of missing guard to notice',
+    find: '    const softTimeline = timeline < 0.6;',
+    replace: '    const softTimeline = false;',
+  },
+  {
+    id: 'M19',
+    name: 'vote contributions are rounded to one decimal place in the trace',
+    why: 'the composite stays right while the audit line a human reads goes wrong',
+    find: 'contribution: Number((v.p * v.weight).toFixed(4))',
+    replace: 'contribution: Number((v.p * v.weight).toFixed(1))',
+  },
   {
     id: 'M15',
     name: 'the soft-spot demotion is removed, so a weak tier recommends Apply',

@@ -71,9 +71,9 @@ Each injection targets a **distinct rule**. A previous version ran six injection
 
 The last one is not fixable by this design and is kept in the suite anyway, failing, because a suite that only plants defects it can detect is a suite reporting its own imagination. Both identifiers exist, so an existence check passes by construction; catching it needs a tool that knows what each property *does*.
 
-Six of those rows were live holes, not confirmations. The file-count check read the whole line where the slash check correctly read the sentence, so the only file-count claim in the package sat in a paragraph containing "previously" and was exempt. Inverted ratios were skipped wholesale as dates. Counts written in digits rather than words went unchecked. The Python-test baseline was a number nobody re-measured. Markdown emphasis and Unicode slashes made a ratio invisible to the regex that was supposed to read it. And the amnesty for the documented break state was triggered by the word "mutation", which appears in every sentence quoting a mutation score — so the headline could have been falsified to the break-state value anywhere in the corpus. The checker built to catch drift had drifted.
+The rows above marked as holes were live gaps, not confirmations. The file-count check read the whole line where the slash check correctly read the sentence, so the only file-count claim in the package sat in a paragraph containing "previously" and was exempt. Inverted ratios were skipped wholesale as dates. Counts written in digits rather than words went unchecked. The Python-test baseline was a number nobody re-measured. Markdown emphasis and Unicode slashes made a ratio invisible to the regex that was supposed to read it. And the amnesty for the documented break state was triggered by the word "mutation", which appears in every sentence quoting a mutation score — so the headline could have been falsified to the break-state value anywhere in the corpus. The checker built to catch drift had drifted.
 
-A fifth hole surfaced without any injection at all. The checker flagged a sentence in the RUN_LOG as an unmarked stale number when the qualifying phrase was sitting one line above it: Markdown hard-wraps a paragraph, and the scanner read one physical line at a time, so a wrapped sentence arrived as two half-sentences and neither carried the other's context. That is clause-bleed's mirror image — not too much scope, too little — and it means every context test in this checker had been running on fragments. Paragraphs are now joined into logical sentences before scanning, with the reported line number still pointing at the line the sentence begins on.
+One more surfaced without any injection at all. The checker flagged a sentence in the RUN_LOG as an unmarked stale number when the qualifying phrase was sitting one line above it: Markdown hard-wraps a paragraph, and the scanner read one physical line at a time, so a wrapped sentence arrived as two half-sentences and neither carried the other's context. That is clause-bleed's mirror image — not too much scope, too little — and it means every context test in this checker had been running on fragments. Paragraphs are now joined into logical sentences before scanning, with the reported line number still pointing at the line the sentence begins on.
 
 ## 2. Ethics gate
 
@@ -198,7 +198,7 @@ It reported `ERROR` and failed the run rather than silently shrinking the denomi
 
 The same run also surfaced a genuine hole in my own suite: **`M5` survived.** Property G6 read `CONFIG.gate_zero` *from the module under test*, so when the mutant lowered the threshold to 0, the property lowered with it and passed. A test that re-derives its expectation from its subject cannot fail. G6 now pins absolute liveness probes (0.02 near-dead, 0.9 healthy) and asserts the configured threshold still sits between them.
 
-And the fix for that created a third instance: adding `M10` previously made every `9/9` and `15/15` in the recipe and card wrong inside one commit — failure mode **F3**, which I had written into the card two hours earlier. I corrected the prose and believed that closed it. §4.4a is what happened next.
+And the fix for that created a third instance: adding `M10` previously made every `9/9` and `19/19` in the recipe and card wrong inside one commit — failure mode **F3**, which I had written into the card two hours earlier. I corrected the prose and believed that closed it. §4.4a is what happened next.
 
 ### 4.4 Final run
 
@@ -227,6 +227,14 @@ PROPERTIES (against the shipped scorer)
   → 17/17 passed
 
 MUTANTS (each must be killed — a survivor is a hole in the suite)
+  KILLED  M16  the defaulted timeline gate is labelled as though a record produced it
+         ↳ caught by G12
+  KILLED  M17  an absent timeline gate defaults to 0 instead of 1
+         ↳ caught by G12
+  KILLED  M18  the soft-timeline half of the demotion is removed
+         ↳ caught by G17
+  KILLED  M19  vote contributions are rounded to one decimal place in the trace
+         ↳ caught by G16
   KILLED  M15  the soft-spot demotion is removed, so a weak tier recommends Apply
          ↳ caught by G17
   KILLED  M12  a supplied provenance label is overwritten with "record"
@@ -257,7 +265,7 @@ MUTANTS (each must be killed — a survivor is a hole in the suite)
          ↳ caught by G12
   KILLED  M9  source labels stripped from the emitted trace
          ↳ caught by G10, G14
-  → mutation score 15/15, none survived
+  → mutation score 19/19, none survived
 
 ✓ gate behaviour holds, and the suite detects every injected regression
 ```
@@ -328,7 +336,7 @@ got checked, got better. The layer nobody checked is where the fabrications were
 |---|---|---|
 | Test files under `scripts/` before this branch | **0** | `git ls-tree -r upstream/main --name-only \| grep '^scripts/.*test'` |
 | Properties asserted / passing | **17 / 17** | `properties_total`, `properties_passed` |
-| Mutation score | **15 / 15** | `mutants_killed` / `mutants_total` |
+| Mutation score | **19/19** | `mutants_killed` / `mutants_total` |
 | Mutants that survived | **0** | `mutants_survived` |
 | Mutants that failed to apply | **0** | `mutants_not_applied` |
 | Live defects found in the shipped scorer | **2**, plus 1 contract-hardening fix counted separately (see below) | §4.1 (override truthiness), §4.2 (defaulted gate labelled `record`) |
@@ -355,7 +363,7 @@ I count it as **contract hardening, not a found defect**, and the metric table a
 - **Whether any of these postings is real.** Every fixture here is fictional or from the book's worked example. The harness proves a liveness factor of 0 zeroes the composite; it has no idea whether a given posting is alive. That is Ch.8's scanner, and a wrong liveness reading flows through a perfectly-behaved gate without tripping a single property.
 - **Whether the weights are right.** `role_quality: 0.0` is marked `[VERIFY]` in the scorer — unpinned by Ch.11 and by the design doc — which means the Ch.9 role-quality signal currently contributes nothing to any recommendation. The harness asserts the arithmetic is applied consistently. It cannot tell you the arithmetic is the right arithmetic, and no test can.
 - **Whether an unchecked gate should open or close.** §4.2 found the scorer treats a missing liveness reading as fully live. I judged the *labelling* a contract violation and fixed it; I judged the *default* a design decision and left it. A maintainer who disagrees is not contradicted by any evidence in this repo, because the repo contains none either way.
-- **Whether the mutant library is complete.** 15/15 covers fifteen regressions somebody thought of. The twelfth bug is not covered, and the honest reading of a perfect mutation score is "the suite catches what I imagined," not "the scorer is correct." Every defect found in this work was found by writing a *new* probe, never by the existing suite going red on its own.
+- **Whether the mutant library is complete.** 19/19 covers nineteen regressions somebody thought of. The twelfth bug is not covered, and the honest reading of a perfect mutation score is "the suite catches what I imagined," not "the scorer is correct." Every defect found in this work was found by writing a *new* probe, never by the existing suite going red on its own.
 - **Whether a failed property is the scorer's fault or mine.** The tool prints the failure and stops. On the first run it was the scorer; a lazier operator could equally have deleted property G8 and shipped a green board. Nothing in the code prevents that. The only thing standing between this harness and a comfortable lie is the person running it.
 
 ---

@@ -143,7 +143,7 @@ function reexecuteTranscripts(label, lines, problems, fenceIsHistorical) {
     // first line meant a single leading comment ("# terminal — 2026-08-16")
     // disabled re-execution for the entire block, which is exactly how a
     // fabricated transcript would be dressed.
-    if (!body.some((l) => /^\$\s/.test(l))) continue;
+    if (!body.some((l) => /^\s*\$\s/.test(l))) continue;
     if (fenceIsHistorical(open)) continue;                        // prose says it is history
 
     // Split into (command, expected-output) pairs.
@@ -157,11 +157,18 @@ function reexecuteTranscripts(label, lines, problems, fenceIsHistorical) {
       } else joined.push(line);
     }
     for (const line of joined) {
-      if (/^\$\s*#/.test(line)) continue;
-      if (/^\$\s/.test(line)) { if (cur) pairs.push(cur); cur = { cmd: line.replace(/^\$\s*/, '').replace(/\s+/g, ' ').trim(), out: [] }; }
+      if (/^\s*\$\s*#/.test(line)) continue;
+      if (/^\s*\$\s/.test(line)) { if (cur) pairs.push(cur); cur = { cmd: line.replace(/^\s*\$\s*/, '').replace(/\s+/g, ' ').trim(), out: [] }; }
       else if (cur) cur.out.push(line);
     }
     if (cur) pairs.push(cur);
+    const preamble = [];
+    for (const line of joined) { if (/^\s*\$\s/.test(line)) break; preamble.push(line); }
+    if (preamble.some((l) => l.trim())) {
+      problems.push([label, open + 1,
+        'this transcript has output above its first command, which nothing produced and nothing can check ' +
+        '- move it below the prompt it belongs to, or out of the fence']);
+    }
 
     for (const { cmd, out } of pairs) {
       // Transcripts that compare against upstream can only be checked where
@@ -248,13 +255,18 @@ const EXTRA = !PKG_PRESENT ? [] : ['README.md', 'PORTFOLIO-PIECE.md', 'ATTESTATI
 // exempting a number in a sentence. "I ran this earlier" must not buy it: only a
 // phrase that actually asserts the output is superseded will do.
 const FENCE_MARKER =
-  /\b(at (that|the) (time|point)|no longer|used to|superseded|an? (earlier|previous) (draft|version)|the (earlier|previous) version|before the [\w.]{0,12} ?(fix|change)|prior to the [\w.]{0,12} ?(fix|change)|state at that time|this is history|pre-fix|does not reproduce)\b/i;
+  /\b(at (that|the) (time|point)|from that (earlier|previous) run|when the library held|no longer (?:reproduces|matches|holds)|used to|superseded|an? (earlier|previous) (draft|version)|the (earlier|previous) version|before the [\w.]{0,12} ?(fix|change)|prior to the [\w.]{0,12} ?(fix|change)|state at that time|this is history|pre-fix|does not reproduce)\b/i;
+
+// A history marker cannot rescue a sentence that also asserts the value is
+// current. "Historically and today the suite reports 99/99" carries a marker and
+// makes a present-tense claim; the claim wins.
+const PRESENT_TENSE = /\b(today|now|currently|at present|as it stands|still (?:reports|asserts|holds))\b/i;
 
 const HISTORICAL_MARKER =
   // "before", "prior" and "stopped" are ordinary words, not claims about time.
   // "...12/12 before you touch anything" is a present-tense claim that used to be
   // waved through. A marker now has to actually assert that the value is history.
-  /\b(earlier|previously|used to|no longer|at (that|the) (time|point)|(on|the) (its |the )?first run|originally|then reported|was wrong|had been|now stale|superseded|an? (earlier|previous) (draft|version)|the (earlier|previous) version|stated at the time|at the time of writing|historic\w*|this is history|pre-fix|before the [\w.]{0,12} ?(fix|change)|prior to the [\w.]{0,12} ?(fix|change))\b/i;
+  /\b(an? earlier|earlier (draft|version|run)|previously|used to|no longer|at (that|the) (time|point)|(on|the) (its |the )?first run|originally|then reported|was wrong|had been|now stale|superseded|an? (earlier|previous) (draft|version)|the (earlier|previous) version|stated at the time|this is history|pre-fix|before the [\w.]{0,12} ?(fix|change)|prior to the [\w.]{0,12} ?(fix|change))\b/i;
 
 // The old map ran nine..fourteen, so "eight properties" and "twenty mutants"
 // were both outside it and both slipped. One..thirty now, in both directions.
@@ -284,7 +296,23 @@ function main() {
   // Regenerate to a TEMP path, not over the committed artifact: the audit carries
   // a `generated` timestamp, so writing it here would leave the working tree dirty
   // after every check and make `git status` useless as a cleanliness signal.
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-docs-'));
+  // The break step overwrites role-scorer.mjs and restores it in a `finally`.
+// `finally` does not run on SIGINT, so a maintainer who interrupts a DOCUMENTATION
+// check could be left with a corrupted decision core and no warning. Restore on
+// the signals too, then re-raise.
+let pendingRestore = null;
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(sig, () => {
+    if (pendingRestore) {
+      try { fs.writeFileSync(pendingRestore.file, pendingRestore.bytes);
+            console.error(`\nrestored ${pendingRestore.file} before exiting on ${sig}`); }
+      catch (e) { console.error(`\nFAILED to restore ${pendingRestore.file}: ${e.message}`); }
+    }
+    process.exit(130);
+  });
+}
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-docs-'));
   const auditMd = path.join(tmp, 'audit.md');
   run('node', ['scripts/score/gate-harness.mjs', '--audit', auditMd]);
   const jsonPath = auditMd.replace(/\.md$/, '.json');
@@ -307,7 +335,7 @@ function main() {
   // to a hash of the suite; if the suite changed, the record is stale and any
   // score quoted from it is unsupported.
   let selfTestCaught = null, selfTestTotal = null, selfTestStale = null;
-  const stPath = path.join(REPO, 'reports/generated/doc-checker-selftest.json');
+  const stPath = path.join(REPO, 'reports/doc-checker-selftest.json');
   const stSrc  = path.join(REPO, 'scripts/score/check-doc-counts.injections.mjs');
   const asChild = process.env.DOC_CHECK_SELFTEST_CHILD === '1';
   if (!asChild && fs.existsSync(stPath) && fs.existsSync(stSrc)) {
@@ -344,6 +372,7 @@ function main() {
   const scorer = path.join(REPO, 'scripts/score/role-scorer.mjs');
   const pristine = fs.readFileSync(scorer, 'utf8');
   const BROKEN = new Set();
+  pendingRestore = { file: scorer, bytes: pristine };   // armed for the signal handlers
   try {
     fs.writeFileSync(scorer, pristine.replace(
       'const composite = voteSum * gateProduct;', 'const composite = voteSum + gateProduct;'));
@@ -352,6 +381,7 @@ function main() {
     for (const m of out.matchAll(/mutation score\s*(\d+)\/(\d+)/g)) BROKEN.add(`${m[1]}/${m[2]}`);
   } finally {
     fs.writeFileSync(scorer, pristine);
+    pendingRestore = null;
   }
   if (fs.readFileSync(scorer, 'utf8') !== pristine) {
     console.error('FATAL: failed to restore role-scorer.mjs'); process.exit(2);
@@ -416,7 +446,8 @@ function main() {
           // Testing the whole paragraph meant a lead sentence disclosing a past
           // mistake exempted the current transcript printed underneath.
           const ss = sentences(all[k]).filter((x) => x.trim());
-          return FENCE_MARKER.test(ss.length ? ss[ss.length - 1] : all[k]);
+          const lead = ss.length ? ss[ss.length - 1] : all[k];
+          return FENCE_MARKER.test(lead) && !PRESENT_TENSE.test(lead);
         }
         return false;
       });
@@ -428,7 +459,20 @@ function main() {
     joinWrapped(all).forEach((entry) => {
       const line = entry.text, i = entry.line - 1;
       if (/^\s*```/.test(line)) {
-        if (!inFence) fenceHistorical = all.slice(Math.max(0, i - 3), i).some((l) => HISTORICAL_MARKER.test(l));
+        if (!inFence) {
+          // Same rule as re-execution: only the sentence that introduces the
+          // fence may mark it. This scanner was left on the old three-line,
+          // whole-line lookback, so a disclosure sentence still bought amnesty
+          // for the numbers in the fence below it.
+          fenceHistorical = false;
+          for (let k = i - 1; k >= 0 && i - k <= 2; k--) {
+            if (!all[k].trim()) continue;
+            const ss = sentences(all[k]).filter((x) => x.trim());
+            const lead = ss.length ? ss[ss.length - 1] : all[k];
+            fenceHistorical = FENCE_MARKER.test(lead) && !PRESENT_TENSE.test(lead);
+            break;
+          }
+        }
         inFence = !inFence;
         return;
       }
@@ -438,7 +482,7 @@ function main() {
       const flat = (t) => t.replace(/[*_`~]+/g, '').replace(/[\u2044\u2215\uFF0F]/g, '/');
       for (const rawSent of sentences(line)) {
         const sent = flat(rawSent);
-        const historical = HISTORICAL_MARKER.test(sent) || (inFence && fenceHistorical);
+        const historical = (HISTORICAL_MARKER.test(sent) && !PRESENT_TENSE.test(sent)) || (inFence && fenceHistorical);
         // score-shaped tokens, spaced or not. Fences are NOT skipped.
         for (const m of sent.matchAll(/(?<![\w.\/-])(\d{1,3})\s*\/\s*(\d{1,3})(?![\w.\/-])/g)) {
           const tok = `${m[1]}/${m[2]}`;
@@ -467,7 +511,10 @@ function main() {
         // Scoped to the four words before the number, not the whole sentence:
         // "asserts 12 properties, each drawn from Ch.11" used to disable the check
         // on "12" because the word "each" appeared later in a different clause.
-        const notATotalAt = (idx) => DISTRIBUTIVE.test(sent.slice(Math.max(0, idx - 40), idx));
+        // Twelve characters, not forty: "each of the" qualifies a number, "Each run
+        // asserts 99 properties" does not.
+        const notATotalAt = (idx) => DISTRIBUTIVE.test(sent.slice(Math.max(0, idx - 12), idx))
+          || /^\s*\S+\s+(were|was)\s+demanded/i.test(sent.slice(idx));
         // Digit form as well as word form: "12 mutants" used to slip because
         // only nine..fourteen were covered.
         // The self-test score, quoted in words, checked against the recorded run.
@@ -480,7 +527,11 @@ function main() {
           for (const m of sent.matchAll(new RegExp(String.raw`\b(${WORDS_RE})\b`, 'gi'))) {
             const n = WORD_VALUE(m[1]);
             if (n < 5) continue;   // small numbers in these sentences are prose, not scores
-            if (n !== selfTestCaught && n !== selfTestTotal && !HISTORICAL_MARKER.test(sent)) {
+            const claimsCaught = /\b(caught|catches|detected)\b/i.test(sent.slice(m.index));
+            const ok = claimsCaught
+              ? n === selfTestCaught || (n === selfTestTotal && /^\s*(planted|defects|injections)/i.test(sent.slice(m.index + m[1].length)))
+              : n === selfTestCaught || n === selfTestTotal;
+            if (!ok && (!HISTORICAL_MARKER.test(sent) || PRESENT_TENSE.test(sent))) {
               problems.push([label, i + 1, `self-test sentence says "${m[1]}" but the recorded run is ` +
                 (selfTestCaught == null ? 'absent - run npm run score:gates:selftest' : `${selfTestCaught} caught of ${selfTestTotal}`)]);
             }
@@ -490,28 +541,28 @@ function main() {
         for (const m of sent.matchAll(/\b(\d{1,3})\s*(?:%|percent)\s+of\s+(?:the\s+)?((?:\w+\s+){0,3}?)(propert\w+|mutants?|regressions?|invariants?)/gi)) {
           const want = /propert|invariant/i.test(m[3]) ? P : M;
           const pct = Math.round(100 * (/propert|invariant/i.test(m[3]) ? PP / P : MK / M));
-          if (Number(m[1]) !== pct && !HISTORICAL_MARKER.test(sent)) {
+          if (Number(m[1]) !== pct && (!HISTORICAL_MARKER.test(sent) || PRESENT_TENSE.test(sent))) {
             problems.push([label, i + 1, `says "${m[0].trim()}" but the live figure is ${pct}% (${/propert|invariant/i.test(m[3]) ? PP : MK} of ${want})`]);
           }
         }
         for (const m of sent.matchAll(/\b(\d{1,3})\s+Python test functions?\b/g)) {
-          if (Number(m[1]) !== nPy && !HISTORICAL_MARKER.test(sent)) {
+          if (Number(m[1]) !== nPy && (!HISTORICAL_MARKER.test(sent) || PRESENT_TENSE.test(sent))) {
             problems.push([label, i + 1, `says "${m[0]}" but a live count finds ${nPy}`]);
           }
         }
-        for (const m of sent.matchAll(/\b(\d{1,3})\s+((?:\w+\s+){0,3}?)(propert(?:ies|y)?[ -]?(?:checks?|probes?|tests?)?|mutants|regressions|invariants|assertions|gate[ -](?:checks?|probes?|tests?)|probes?|scenarios|cases)\b/gi)) {
+        for (const m of sent.matchAll(/\b(\d{1,3})\s+((?:\w+\s+){0,3}?)(propert(?:ies)|propert(?:y|ies)[ -](?:checks|probes|tests)|mutants|regressions|invariants|assertions|gate[ -](?:checks|probes|tests)|probes|scenarios|cases)\b/gi)) {
           if (notATotalAt(m.index)) continue;
           if (/\bfiles?\b/i.test(m[2])) continue;
-          if (Number(m[1]) < 5) continue;
+          if (Number(m[1]) < 2) continue;
           const want = /propert|invariant/i.test(m[3]) ? P : M;
-          if (Number(m[1]) !== want && !HISTORICAL_MARKER.test(sent)) {
+          if (Number(m[1]) !== want && (!HISTORICAL_MARKER.test(sent) || PRESENT_TENSE.test(sent))) {
             problems.push([label, i + 1, `says "${m[0].trim()}" but the harness has ${want}`]);
           }
         }
         // Allow up to three intervening words: "twelve gate properties" used to slip.
-        for (const m of sent.matchAll(new RegExp(String.raw`\b(${WORDS_RE})\s+((?:\w+\s+){0,5}?)(propert(?:ies|y)?[ -]?(?:checks?|probes?|tests?)?|mutants|regressions|invariants|assertions|gate[ -](?:checks?|probes?|tests?)|probes?|scenarios|cases)`, 'gi'))) {
+        for (const m of sent.matchAll(new RegExp(String.raw`\b(${WORDS_RE})\s+((?:\w+\s+){0,5}?)(propert(?:ies)|propert(?:y|ies)[ -](?:checks|probes|tests)|mutants|regressions|invariants|assertions|gate[ -](?:checks|probes|tests)|probes|scenarios|cases)`, 'gi'))) {
           if (notATotalAt(m.index)) continue;
-          if (WORD_VALUE(m[1]) < 5) continue;
+          if (WORD_VALUE(m[1]) < 2) continue;
           const want = /propert|invariant/i.test(m[3]) ? P : M;
           if (m[1].toLowerCase() !== WORD[want] && !historical) {
             problems.push([label, i + 1, `"${m[0].trim()}" — expected ${WORD[want]} (${want})`]);
@@ -520,6 +571,26 @@ function main() {
         for (const m of sent.matchAll(/\b([GMgm]\d{1,2})\b/g)) {
           const id = m[1].toUpperCase();
           if (!ids.has(id)) problems.push([label, i + 1, `references ${m[1]}, which the harness does not define`]);
+        }
+      }
+    });
+  }
+
+  // ── 2d. kill attributions asserted in prose must match the report ────────
+  // "M1 is killed by G7 alone" used every-id-exists and said something false.
+  const killedBy = new Map(data.mutants.map((m) => [m.id, new Set(m.killed_by || [])]));
+  for (const [label, abs] of files) {
+    if (!fs.existsSync(abs)) continue;
+    fs.readFileSync(abs, 'utf8').split('\n').forEach((line, i) => {
+      for (const m of line.matchAll(/\b(M\d{1,2})\b[^.\n]{0,60}?\bkilled by\b([^.\n]*)/gi)) {
+        const want = killedBy.get(m[1].toUpperCase());
+        if (!want) continue;
+        const claimed = [...m[2].matchAll(/\b(G\d{1,2})\b/g)].map((x) => x[1]);
+        if (!claimed.length) continue;
+        const wrong = claimed.filter((g) => !want.has(g));
+        if (wrong.length) {
+          problems.push([label, i + 1,
+            `says ${m[1]} is killed by ${wrong.join(', ')}, but the run reports ${[...want].join(', ') || 'no killer'}`]);
         }
       }
     });
@@ -562,7 +633,7 @@ function main() {
         // *.test.*" is a statement about the test baseline, not about the diff.
         if (!/\b(diff|PR|pull request|branch|change ?set|contribution|commit|adds?|added|this work|touches)\b/i.test(sent)) continue;
         for (const m of sent.matchAll(/\b(\d{1,3})\s+files\b/g)) {
-          if (Number(m[1]) !== nFiles && !HISTORICAL_MARKER.test(sent)) {
+          if (Number(m[1]) !== nFiles && (!HISTORICAL_MARKER.test(sent) || PRESENT_TENSE.test(sent))) {
             problems.push([label, i + 1, `claims "${m[0]}" but the diff against ${BASE} has ${nFiles}`]);
           }
         }
@@ -578,7 +649,11 @@ function main() {
     console.log('\nThere is no value allowlist. Either the number is current, or its sentence says it is history.');
     process.exit(1);
   }
-  console.log('ok — every count in every document matches a live run;');
+  if (!PKG_PRESENT) {
+    console.log('note: CAPSTONE_PACKAGE_DIR is not set and no package was found, so the six package');
+    console.log('      documents were NOT scanned. This run covers the repository only.\n');
+  }
+  console.log(`ok — every count in ${PKG_PRESENT ? 'every document' : 'every repository document'} matches a live run;`);
   console.log('     non-current values appear only in sentences marked as history;');
   console.log('     every property/mutant referenced exists, and every one that exists is described.');
 }

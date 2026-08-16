@@ -38,12 +38,12 @@ A single character — `*` becoming `+` — turns a gate into a vote, and nothin
 
 **Half one: properties.** Seventeen invariants asserted against the shipped scorer. A gate can dampen or zero a composite but never amplify one — factors are clamped to [0,1] and anything out of range is recorded rather than silently normalised (G13). A closed gate zeroes the composite across all 27 combinations of the three vote channels. Halving a gate halves the composite. An undocumented override is ignored *and* flagged. Every emitted term carries a source label. The book's worked example reproduces, ghost posting included.
 
-**Half two: mutants — and this is the part that matters.** The scorer was already correct, so properties written against it pass on day one and prove nothing about whether they would notice the bug *coming back*. So the harness generates fifteen deliberately-broken copies of the scorer, each carrying one real regression, and checks that the properties kill each one.
+**Half two: mutants — and this is the part that matters.** The scorer was already correct, so properties written against it pass on day one and prove nothing about whether they would notice the bug *coming back*. So the harness generates nineteen deliberately-broken copies of the scorer, each carrying one real regression, and checks that the properties kill each one.
 
 ```
 role-scorer.mjs ──┬─► [properties] ─────────────────► 17/17 pass
                   │
-                  └─► [mutate ×15] ─► [properties] ─► 15/15 killed
+                  └─► [mutate ×19] ─► [properties] ─► 19/19 killed
                         │
                         ├─ M1  gates become addends      (the named build failure)
                         ├─ M3  gates clamped, can't zero
@@ -65,7 +65,7 @@ The headline number is the **mutation score**, not a pass badge. A badge lets a 
 
 **Defect 1 — an override that said "ignored" and wasn't.** A human can override the scorer, but only with a documented reason; an undocumented one is supposed to be rejected. The recommendation was selected with `overridden && overridden.reason`. A whitespace-only reason (`"   "`) is falsy under `.trim()` — so it correctly received the "ignored" warning — but the raw string is truthy on its own, so the override was then **applied**. The audit record said ignored. The decision said Apply. That is the exact failure mode an audit trail exists to prevent: the trail and the behaviour disagreeing, silently.
 
-**Defect 2 — absence of evidence, printed as evidence.** I went looking for an input where the scorer does something dangerous and every property still passes. Found one: a role with no `liveness` field at all.
+**Defect 2 — absence of evidence, printed as evidence.** I went looking for an input where the scorer does something dangerous and every property still passes. Found one: a role with no `liveness` field at all. What follows is the state at that time, before the fix, and it no longer reproduces:
 
 ```
 composite      = 0.4995
@@ -74,15 +74,15 @@ reason         = composite 0.499 ≥ 0.3, gates healthy
 gate trace     = [{"factor":"liveness","multiplier":1,"source":"record"}]
 ```
 
-A posting whose liveness was **never checked** is recommended Apply, with the reason "gates healthy", and an audit line claiming a *record* produced that `1`. No record produced it — it is the scorer's default. Every property that existed at that point — eleven of them — passed while this was true.
+A posting whose liveness had **never been checked** was recommended Apply, with the reason "gates healthy", and an audit line claiming a *record* produced that `1`. No record produced it — it is the scorer's default. Every property that existed at that point passed while this was true. Today the same input reports `source: "missing"`, flags the gate in `trace.gates_defaulted`, and the reason reads *liveness was never checked — treated as open by default, not verified*.
 
 I fixed the label, not the default — and, it turned out, only half the label. A defaulted gate now carries `source: "missing"` and appears in `trace.gates_defaulted`. That fix shipped, and it was incomplete for four drafts: the machine-readable trace told the truth while the human-readable `reason` string still read "gates healthy" about the same unchecked gate. An independent reviewer found it by re-running my own transcript and noticing that the output I had described as no-longer-reproducing still reproduced. Both fields now say the same thing, and a property pins the sentence, not just the trace. Changing the default from open to closed would flip real Apply/Skip decisions on any pipeline where the scanner hasn't run — that is a maintainer's design call, not a testing contribution's, and I raised it as the open question on the PR rather than deciding it for them.
 
 | | Before | After |
 |---|---|---|
 | Test files under `scripts/` | 0 | 1 harness, 17 properties |
-| Tests covering the decision core | 0 | 17 properties + 15 mutants |
-| Regressions provably detected | — | 15/15 |
+| Tests covering the decision core | 0 | 17 properties + 19 mutants |
+| Regressions provably detected | — | 19/19 |
 | Live defects in the decision core | 2, undetected | 2, fixed and pinned by a property + mutant each |
 | Behaviour change for documented overrides | — | none (`5 roles → Apply 2 · Consider 1 · Skip 2`, identical) |
 
@@ -111,7 +111,7 @@ I enforce this on myself mechanically, and I did not enforce it well enough. Add
 
 The harness proves a liveness factor of `0` zeroes the composite. It has no idea whether a given posting is actually dead. That is a different component — the ATS scanner — and a wrong liveness reading flows through a perfectly-behaved gate without tripping a single property.
 
-So `15/15` means: fifteen regressions somebody thought of are covered. It is not evidence the scorer is correct, and it must never be quoted as if it were. Worth stating plainly, because it is the honest reading: **every defect found in this work was found by writing a new probe. The existing suite never went red on its own.** A green board is a statement about the imagination of whoever wrote the tests.
+So `19/19` means: nineteen regressions somebody thought of are covered. It is not evidence the scorer is correct, and it must never be quoted as if it were. Worth stating plainly, because it is the honest reading: **every defect found in this work was found by writing a new probe. The existing suite never went red on its own.** A green board is a statement about the imagination of whoever wrote the tests.
 
 ## Demo
 
@@ -125,11 +125,11 @@ No network, no third-party packages, no private data — Node standard library o
 
 ```
   → 17/17 passed
-  → mutation score 15/15, none survived
+  → mutation score 19/19, none survived
 ✓ gate behaviour holds, and the suite detects every injected regression
 ```
 
-To watch it fail on purpose, open `scripts/score/role-scorer.mjs` and change `voteSum * gateProduct` to `voteSum + gateProduct`. Under that deliberate break the run drops to `8/17 passed`, and under the same deliberate break the mutation score drops to `12/15` with three `ERROR`s, because three mutant anchors stop matching the edited source — the drift-detection path doing its job. The first property reports:
+To watch it fail on purpose, open `scripts/score/role-scorer.mjs` and change `voteSum * gateProduct` to `voteSum + gateProduct`. Under that deliberate break the run drops to `8/17 passed`, and under the same deliberate break the mutation score drops to `16/19` with three `ERROR`s, because three mutant anchors stop matching the edited source — the drift-detection path doing its job. The first property reports:
 
 ```
 votes(s=0,f=0.5,q=0) with liveness 0 gave composite 0.15, expected 0

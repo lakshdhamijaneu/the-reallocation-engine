@@ -126,12 +126,24 @@ for (const [label,f,find,repl] of T) {
   if (detected) caught++;
   console.log(`${detected?'caught    ':(crashed?'!!! CRASH ':'*** SLIPPED')}  ${label}`);
 }
+// Injections dropped at BUILD time (they need an upstream remote) never reach the
+// skip counter, so the printed denominator understated its own shrinkage -- F2,
+// inside the suite that names F2. Count them.
+const notBuildable = 26 - T.length;
 const applicable = T.length - skipped;
 // Record the result so the doc checker can validate any self-test score quoted
 // in prose against a real run -- keyed to a hash of THIS file, so adding an
 // injection immediately makes every recorded score stale instead of silently wrong.
 const suiteSha = createHash('sha256').update(fs.readFileSync(new URL(import.meta.url), 'utf8')).digest('hex').slice(0, 12);
-fs.writeFileSync(path.join(R, 'reports/generated/doc-checker-selftest.json'),
+// Write the record ONLY for a full run. A partial run on a maintainer's clone
+// used to overwrite the committed record with a reduced-scope score, leaving a
+// tracked file modified and making the very next `score:gates:docs` fail with an
+// instruction the maintainer cannot follow ("re-run with the package present" --
+// the package is the author's Desktop). A partial run now reports its score and
+// leaves the record alone.
+if (skipped || stale) {
+  console.log('\nrecord not written: this run was partial, and a partial score must not stand in for a full one.');
+} else fs.writeFileSync(path.join(R, 'reports/doc-checker-selftest.json'),
   // Deliberately no timestamp: a record that changes on every run leaves the
   // working tree dirty and makes `git status` useless as a cleanliness signal --
   // the same reason the audit is regenerated to a temp directory. The suite hash
@@ -142,8 +154,9 @@ fs.writeFileSync(path.join(R, 'reports/generated/doc-checker-selftest.json'),
                    // hash, so the record must carry the skip count and the reader
                    // must refuse a reduced-scope score -- otherwise the dimension
                    // vanishes while the number stays flat, which is F2 exactly.
-                   scope: skipped ? 'partial' : 'full' }, null, 2) + '\n');
+                   scope: 'full' }, null, 2) + '\n');
 console.log(`\n${caught}/${applicable} caught` +
   (skipped ? ` (${skipped} skipped: package not on this machine)` : '') +
+  (notBuildable ? ` (${notBuildable} not built: they need an upstream remote)` : '') +
   (stale ? ` -- ${stale} STALE ANCHOR(S); the score is not comparable` : ''));
 process.exit(stale ? 2 : 0);

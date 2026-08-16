@@ -1,5 +1,5 @@
 {
-  "generated": "2026-08-16T20:59:16.345Z",
+  "generated": "2026-08-16T21:33:38.687Z",
   "subject": "scripts/score/role-scorer.mjs",
   "properties": [
     {
@@ -125,6 +125,50 @@
   "properties_total": 17,
   "properties_passed": 17,
   "mutants": [
+    {
+      "id": "M16",
+      "name": "the defaulted timeline gate is labelled as though a record produced it",
+      "why": "the mirror of the defect this contribution found on the liveness gate",
+      "applied": true,
+      "killed": true,
+      "killed_by": [
+        "G12"
+      ],
+      "first_failure": "timeline had no evidence but the trace labels it \"record\" — no record produced that factor"
+    },
+    {
+      "id": "M17",
+      "name": "an absent timeline gate defaults to 0 instead of 1",
+      "why": "a silent default change turns every unchecked posting into a Skip",
+      "applied": true,
+      "killed": true,
+      "killed_by": [
+        "G12"
+      ],
+      "first_failure": "timeline defaulted to 0; the documented default is 1"
+    },
+    {
+      "id": "M18",
+      "name": "the soft-timeline half of the demotion is removed",
+      "why": "half a guard is the hardest kind of missing guard to notice",
+      "applied": true,
+      "killed": true,
+      "killed_by": [
+        "G17"
+      ],
+      "first_failure": "a timeline of 0.55 scored 0.3575 and gave Apply, expected Consider"
+    },
+    {
+      "id": "M19",
+      "name": "vote contributions are rounded to one decimal place in the trace",
+      "why": "the composite stays right while the audit line a human reads goes wrong",
+      "applied": true,
+      "killed": true,
+      "killed_by": [
+        "G16"
+      ],
+      "first_failure": "sponsorship reports contribution 0.2 but 0.7 x 0.35 = 0.24499999999999997"
+    },
     {
       "id": "M15",
       "name": "the soft-spot demotion is removed, so a weak tier recommends Apply",
@@ -312,8 +356,8 @@
       "first_failure": "vote \"sponsorship\" carried source \"unknown\", not in {record, model-judgment, your-input, missing}"
     }
   ],
-  "mutants_total": 15,
-  "mutants_killed": 15,
+  "mutants_total": 19,
+  "mutants_killed": 19,
   "mutants_survived": 0,
   "mutants_not_applied": 0,
   "ok": true
