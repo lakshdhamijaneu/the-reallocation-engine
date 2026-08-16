@@ -86,9 +86,9 @@ data/examples/role-scores.md
 logs/RUN_LOG.md
 package.json
 recipes/case-gate-behavior-harness.md
+reports/doc-checker-selftest.json
 reports/gate-harness-honest-run-2026-08-16.md
 reports/gate-harness-portfolio-piece.md
-reports/generated/doc-checker-selftest.json
 reports/generated/gate-harness-2026-08-16.json
 reports/generated/gate-harness-2026-08-16.md
 scripts/score/check-doc-counts.injections.mjs

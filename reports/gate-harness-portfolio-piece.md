@@ -1,6 +1,6 @@
 # Testing the thing that decides: a mutation harness for a job-search scoring engine
 
-**Laksh Dhamija** · backend/platform engineer · _PR link added on submission_
+**Laksh Dhamija** · backend/platform engineer · [PR #49](https://github.com/nikbearbrown/the-reallocation-engine/pull/49)
 
 ---
 
@@ -137,4 +137,4 @@ votes(s=0,f=0.5,q=0) with liveness 0 gave composite 0.15, expected 0
 
 A dead posting — liveness 0 — and a composite of 0.15 anyway. That is the recommendation this contribution exists to keep out of somebody's countdown.
 
-**Pull request:** _link added on submission_
+**Pull request:** [nikbearbrown/the-reallocation-engine#49](https://github.com/nikbearbrown/the-reallocation-engine/pull/49)
