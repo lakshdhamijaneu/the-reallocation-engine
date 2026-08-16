@@ -1,8 +1,8 @@
 ---
 status: RUNNABLE-SAMPLE
 todos_open: 0
-last_gate: "sample-run, 2026-08-15, logs/RUN_LOG.md#2026-08-15 (artifacts: reports/generated/gate-harness-2026-08-16.md, reports/generated/gate-harness-2026-08-16.json)"
-attestation: "reports/generated/gate-harness-honest-run-2026-08-16.md, signed 2026-08-15 (human: Laksh Dhamija)"
+last_gate: "sample-run, 2026-08-16, logs/RUN_LOG.md#2026-08-16--gate-behaviour-harness-first-tests-in-the-repo-two-live-scorer-defects-found (artifacts: reports/generated/gate-harness-2026-08-16.md, reports/generated/gate-harness-2026-08-16.json)"
+attestation: "reports/gate-harness-honest-run-2026-08-16.md, signed 2026-08-16 (human: Laksh Dhamija)"
 recipe_version: 0.1.0
 ---
 
@@ -14,7 +14,7 @@ The Bayesian Role Scorer is the engine's decision core: it turns upstream eviden
 
 Before this recipe, nothing in the repository checked that the gates still behaved like gates. This recipe runs `npm run score:gates`, which does two things:
 
-1. **Properties** — 13 invariants asserted against the shipped scorer.
+1. **Properties** — 16 invariants asserted against the shipped scorer.
 2. **Mutants** — 11 deliberately broken copies of the scorer, each carrying one real regression (starting with the gate-as-vote bug the book names). A property suite that does not *kill* every mutant is decoration by the same standard it enforces.
 
 The mutation score is the honest output: it measures whether the tests would notice the bug coming back, which passing tests on correct code cannot tell you.
@@ -108,12 +108,12 @@ The harness writes nothing else. It does not modify the scorer, and mutants are 
 
 | Check | Command | Expected |
 |---|---|---|
-| Properties pass | `npm run score:gates -- --properties` | exit `0`, `13/13 passed` |
-| Mutants killed | `npm run score:gates -- --mutants` | exit `0`, `mutation score 11/11, none survived` (includes `M11`, which unclamps gate factors so a malformed feed could amplify a composite; killed by `G13`) |
+| Properties pass | `npm run score:gates -- --properties` | exit `0`, `16/16 passed` |
+| Mutants killed | `npm run score:gates -- --mutants` | exit `0`, `mutation score 14/14, none survived` (includes `M11`, which unclamps gate factors so a malformed feed could amplify a composite; killed by `G13`) |
 | Audit parses | `python3 -m json.tool reports/generated/gate-harness-<date>.json` | parses |
 | Counts agree | audit `properties_passed` == `properties_total`; `mutants_killed` == `mutants_total` | true |
 | Subject CLI unaffected | `npm run score -- data/examples/ch11-roles.json --out-dir /tmp/rs` | `✓ scored 5 roles` |
-| No temp files leaked | `ls /tmp/gate-harness-*` | no such directory |
+| No temp files leaked | `ls "$(node -p 'require("os").tmpdir()')"/gate-harness-*` | no such directory |
 | Prose matches artifact | `npm run score:gates:docs` | exit `0` — every quoted count matches the generated JSON |
 | Conformance | `npm run verify && npm run doctor` | both exit `0` |
 
@@ -144,13 +144,13 @@ Do not log private paths, employer names beyond the fictional fixtures, or anyth
 
 ## What This Recipe Can and Cannot Verify
 
-**Can verify.** That a gate can only dampen or zero a composite and never amplify one (factors clamped to [0,1], out-of-range inputs recorded rather than silently normalised); that the gate arithmetic in `scoreRole` is multiplicative; that a closed gate forces Skip across all 27 vote combinations tested; that the profile-conditional weighting fires; that an undocumented override is ignored *and* flagged; that every emitted term carries a source label; that the Ch.11 worked example reproduces; and that a gate with no evidence behind it is not labelled as record-sourced; and that the property suite detects eleven named regressions.
+**Can verify.** That a gate can only dampen or zero a composite and never amplify one (factors clamped to [0,1], out-of-range inputs recorded rather than silently normalised); that the gate arithmetic in `scoreRole` is multiplicative; that a closed gate forces Skip across all 27 vote combinations tested; that the profile-conditional weighting fires; that an undocumented override is ignored *and* flagged; that every emitted term carries a source label; that the Ch.11 worked example reproduces; and that a gate with no evidence behind it is not labelled as record-sourced; and that the property suite detects fourteen named regressions.
 
-**Cannot verify.** Whether the gate *inputs* are true — a liveness factor of 0.0 zeroes the composite correctly whether or not the posting is actually dead; that is Ch.8's scanner, and a wrong input flows through a perfectly-behaved gate. Whether the weights are *right* — `role_quality: 0.0` is marked `[VERIFY]` in the scorer and remains an open authorial decision; the harness asserts consistency, not correctness. And whether the mutant library is *complete* — 11/11 is measured against eleven regressions somebody thought of, and must not be read as "the scorer is correct."
+**Cannot verify.** Whether the gate *inputs* are true — a liveness factor of 0.0 zeroes the composite correctly whether or not the posting is actually dead; that is Ch.8's scanner, and a wrong input flows through a perfectly-behaved gate. Whether the weights are *right* — `role_quality: 0.0` is marked `[VERIFY]` in the scorer and remains an open authorial decision; the harness asserts consistency, not correctness. And whether the mutant library is *complete* — 14/14 is measured against fourteen regressions somebody thought of, and must not be read as "the scorer is correct."
 
 ## Provenance
 
-- Contribution author: Laksh Dhamija, 2026-08-15.
+- Contribution author: Laksh Dhamija, 2026-08-16.
 - Chapters satisfied: Ch.11 (Bayesian Role Scorer, gates as multipliers, override discipline), Ch.16 (the build and the honest run; gates need failure paths).
 - On its first run the harness failed property G8 against the shipped scorer. That was a real defect, not a harness bug: an override whose `reason` was whitespace-only received the "ignored" warning and was then applied anyway, because the emitted recommendation was selected with `overridden && overridden.reason` — a whitespace string is falsy under `.trim()` but truthy on its own. The record said ignored; the decision said Apply. Fixed in the same contribution; `M8` now re-injects exactly that defect so the suite cannot lose the ability to catch it.
 - A deliberate break attempt then found a second defect the properties had not covered: a role with **no `liveness` field at all** scored `Apply 0.4995` with the reason `gates healthy`, and its audit trace read `liveness 1 [record]` — but no record produced that 1; it is the scorer's default. Absence of evidence was printing as evidence. The **defaulting behaviour is deliberately left unchanged** (whether an unchecked gate should open or close is a maintainer's design decision, not a testing contribution's); the *label* is now `missing`, the defaulted gates are surfaced in `trace.gates_defaulted`, and property `G12` plus mutant `M10` keep it that way.

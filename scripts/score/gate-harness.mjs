@@ -309,6 +309,80 @@ const PROPERTIES = [
     },
   },
   {
+    id: 'G14',
+    name: 'a supplied source label is preserved, never rewritten as a record',
+    chapter: 'DATA_CONTRACT.md — provenance is data, not decoration',
+    // G10 only checks that every label is IN the allowed vocabulary. A label that
+    // is valid but WRONG passes it: relabel a model judgment as `record` and the
+    // audit trail now claims a record exists that does not. That is the same class
+    // as the G12 defect this contribution already found and fixed -- absence of
+    // evidence printed as evidence -- and nothing covered it.
+    run(mod) {
+      const { w, needsSponsor } = mod.applyProfile(mod.CONFIG.weights, NEEDS_SPONSOR_PROFILE);
+      const cases = [
+        ['sponsorship', 'model-judgment'], ['sponsorship', 'your-input'],
+        ['fit', 'record'], ['fit', 'your-input'],
+      ];
+      for (const [key, label] of cases) {
+        const r = mod.scoreRole(role({ [key]: { p: 0.7, tier: 'Proven', source: label } }), w, needsSponsor);
+        const got = r.trace.votes.find((v) => v.factor === key)?.source;
+        if (got !== label) return `${key} was supplied source "${label}" but the trace reports "${got}"`;
+      }
+      for (const label of ['model-judgment', 'your-input']) {
+        const r = mod.scoreRole(role({ liveness: { factor: 0.8, source: label } }), w, needsSponsor);
+        const got = r.trace.gates.find((g) => g.factor === 'liveness')?.source;
+        if (got !== label) return `liveness was supplied source "${label}" but the trace reports "${got}"`;
+      }
+      return null;
+    },
+  },
+  {
+    id: 'G15',
+    name: 'the Apply and Consider boundaries sit where Ch.11 puts them, not where CONFIG says',
+    chapter: 'Ch.11 — decision threshold near 0.3',
+    // Pinned to ABSOLUTE composites. Reading the thresholds out of CONFIG would
+    // reproduce the M5 failure: a property that re-derives its expectation from
+    // its subject moves with the subject and can never fail.
+    run(mod) {
+      const { w, needsSponsor } = mod.applyProfile(mod.CONFIG.weights, NEEDS_SPONSOR_PROFILE);
+      // Sweep a gate to walk the composite down through both boundaries and record
+      // where the recommendation actually changes.
+      let applyEdge = null, considerEdge = null, prev = null;
+      for (let f = 1000; f >= 0; f--) {
+        const r = mod.scoreRole(role({ liveness: { factor: f / 1000, source: 'record' } }), w, needsSponsor);
+        const rec = r.machine_recommendation;
+        if (prev && rec !== prev.rec) {
+          if (prev.rec === 'Apply' && applyEdge === null) applyEdge = prev.c;
+          if (prev.rec === 'Consider' && considerEdge === null) considerEdge = prev.c;
+        }
+        prev = { rec, c: r.composite };
+      }
+      if (applyEdge === null) return 'no composite in [0,1] produced an Apply — the Apply band has vanished';
+      if (Math.abs(applyEdge - 0.30) > 0.005) return `the lowest Apply sits at composite ${applyEdge}, expected the Ch.11 threshold 0.30`;
+      if (considerEdge === null) return 'no composite produced a Consider — the Consider band has vanished';
+      if (Math.abs(considerEdge - 0.20) > 0.005) return `the lowest Consider sits at composite ${considerEdge}, expected 0.20`;
+      return null;
+    },
+  },
+  {
+    id: 'G16',
+    name: "each vote channel contributes exactly the weight Ch.11 pins to it",
+    chapter: 'Ch.11 — sponsorship 0.35, fit 0.30',
+    // Absolute, not read from CONFIG. Swapping two weights leaves every gate
+    // property passing and every total unchanged; only the per-channel
+    // contribution moves, and nothing was watching it.
+    run(mod) {
+      const { w, needsSponsor } = mod.applyProfile(mod.CONFIG.weights, NEEDS_SPONSOR_PROFILE);
+      const only = (key) => mod.scoreRole(
+        role({ sponsorship: { p: key === 'sponsorship' ? 1 : 0, tier: 'Proven', source: 'record' },
+               fit: { p: key === 'fit' ? 1 : 0, source: 'model-judgment' } }), w, needsSponsor).composite;
+      const sp = only('sponsorship'), ft = only('fit');
+      if (Math.abs(sp - 0.35) > 1e-9) return `sponsorship alone at p=1 contributes ${sp}, expected the Ch.11 weight 0.35`;
+      if (Math.abs(ft - 0.30) > 1e-9) return `fit alone at p=1 contributes ${ft}, expected the Ch.11 weight 0.30`;
+      return null;
+    },
+  },
+  {
     id: 'G12',
     name: 'a gate with no evidence is not labelled as though a record produced it',
     chapter: 'DATA_CONTRACT.md — never print an unsourced number as a fact',
@@ -380,6 +454,27 @@ const PROPERTIES = [
 // harness exists to prevent).
 // ───────────────────────────────────────────────────────────────────────────
 const MUTANTS = [
+  {
+    id: 'M12',
+    name: 'a supplied provenance label is overwritten with "record"',
+    why: 'the audit trail claims a record that does not exist — the G12 defect class, generalised',
+    find: 'votes.push({ key, p, weight: weights[key] ?? 0, source: obj.source || defSrc });',
+    replace: 'votes.push({ key, p, weight: weights[key] ?? 0, source: SRC.record });',
+  },
+  {
+    id: 'M13',
+    name: 'the Apply threshold is raised far above Ch.11\'s value',
+    why: 'a decision boundary can move without any gate property noticing',
+    find: 'apply_threshold: 0.30,',
+    replace: 'apply_threshold: 0.90,',
+  },
+  {
+    id: 'M14',
+    name: 'the sponsorship weight is quietly reduced',
+    why: 'per-channel weights are the arithmetic every recommendation rests on',
+    find: '    sponsorship: 0.35,   // [Ch.11] stated. Profile-conditional (see applyProfile).',
+    replace: '    sponsorship: 0.30,   // [Ch.11] stated. Profile-conditional (see applyProfile).',
+  },
   {
     id: 'M1',
     name: 'gate-as-vote: gates become weighted addends instead of multipliers',
@@ -486,7 +581,12 @@ async function loadMutant(source, mutant, tmpDir, seq) {
   try {
     return { mod: await import(pathToFileURL(file).href) };
   } catch (err) {
-    // a mutant that will not even load is still dead — it cannot ship.
+    // A mutant that will not even parse was NOT detected by the property suite --
+    // it was detected by the parser. Crediting it as a kill puts an inflation path
+    // straight into the headline number, in a contribution whose whole argument is
+    // that the mutation score must be the honest figure. It is reported as
+    // STILLBORN, excluded from the score, and it fails the run: a mutant that
+    // cannot express its regression is a defect in the mutant, not evidence.
     return { loadFailure: `${err.name}: ${err.message}` };
   }
 }
@@ -501,7 +601,9 @@ async function runMutants(source, tmpDir) {
       continue;
     }
     if (loaded.loadFailure) {
-      out.push({ ...m, applied: true, killed: true, killed_by: ['<module failed to load>'], load_failure: loaded.loadFailure });
+      out.push({ ...m, applied: false, stillborn: true, killed: false, killed_by: [],
+                 error: `STILLBORN: the mutant does not parse (${loaded.loadFailure}) — it tests the parser, not the suite`,
+                 load_failure: loaded.loadFailure });
       continue;
     }
     const res = runProperties(loaded.mod);

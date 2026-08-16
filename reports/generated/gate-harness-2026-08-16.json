@@ -1,5 +1,5 @@
 {
-  "generated": "2026-08-16T18:25:14.202Z",
+  "generated": "2026-08-16T20:17:30.007Z",
   "subject": "scripts/score/role-scorer.mjs",
   "properties": [
     {
@@ -80,6 +80,27 @@
       "failure": null
     },
     {
+      "id": "G14",
+      "name": "a supplied source label is preserved, never rewritten as a record",
+      "chapter": "DATA_CONTRACT.md — provenance is data, not decoration",
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "G15",
+      "name": "the Apply and Consider boundaries sit where Ch.11 puts them, not where CONFIG says",
+      "chapter": "Ch.11 — decision threshold near 0.3",
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "G16",
+      "name": "each vote channel contributes exactly the weight Ch.11 pins to it",
+      "chapter": "Ch.11 — sponsorship 0.35, fit 0.30",
+      "pass": true,
+      "failure": null
+    },
+    {
       "id": "G12",
       "name": "a gate with no evidence is not labelled as though a record produced it",
       "chapter": "DATA_CONTRACT.md — never print an unsourced number as a fact",
@@ -94,9 +115,42 @@
       "failure": null
     }
   ],
-  "properties_total": 13,
-  "properties_passed": 13,
+  "properties_total": 16,
+  "properties_passed": 16,
   "mutants": [
+    {
+      "id": "M12",
+      "name": "a supplied provenance label is overwritten with \"record\"",
+      "why": "the audit trail claims a record that does not exist — the G12 defect class, generalised",
+      "applied": true,
+      "killed": true,
+      "killed_by": [
+        "G14"
+      ],
+      "first_failure": "sponsorship was supplied source \"model-judgment\" but the trace reports \"record\""
+    },
+    {
+      "id": "M13",
+      "name": "the Apply threshold is raised far above Ch.11's value",
+      "why": "a decision boundary can move without any gate property noticing",
+      "applied": true,
+      "killed": true,
+      "killed_by": [
+        "G15"
+      ],
+      "first_failure": "no composite in [0,1] produced an Apply — the Apply band has vanished"
+    },
+    {
+      "id": "M14",
+      "name": "the sponsorship weight is quietly reduced",
+      "why": "per-channel weights are the arithmetic every recommendation rests on",
+      "applied": true,
+      "killed": true,
+      "killed_by": [
+        "G16"
+      ],
+      "first_failure": "sponsorship alone at p=1 contributes 0.3, expected the Ch.11 weight 0.35"
+    },
     {
       "id": "M1",
       "name": "gate-as-vote: gates become weighted addends instead of multipliers",
@@ -110,6 +164,8 @@
         "G5",
         "G8",
         "G9",
+        "G15",
+        "G16",
         "G11"
       ],
       "first_failure": "votes(s=0,f=0,q=0) with liveness 0 gave composite 0.15, expected 0"
@@ -125,6 +181,7 @@
         "G2",
         "G4",
         "G5",
+        "G15",
         "G11"
       ],
       "first_failure": "votes(s=0,f=0.5,q=0) with liveness 0 gave composite 0.15, expected 0"
@@ -229,13 +286,14 @@
       "applied": true,
       "killed": true,
       "killed_by": [
-        "G10"
+        "G10",
+        "G14"
       ],
       "first_failure": "vote \"sponsorship\" carried source \"unknown\", not in {record, model-judgment, your-input, missing}"
     }
   ],
-  "mutants_total": 11,
-  "mutants_killed": 11,
+  "mutants_total": 14,
+  "mutants_killed": 14,
   "mutants_survived": 0,
   "mutants_not_applied": 0,
   "ok": true
