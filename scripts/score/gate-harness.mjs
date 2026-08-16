@@ -328,17 +328,25 @@ const PROPERTIES = [
         const got = r.trace.votes.find((v) => v.factor === key)?.source;
         if (got !== label) return `${key} was supplied source "${label}" but the trace reports "${got}"`;
       }
-      for (const label of ['model-judgment', 'your-input']) {
-        const r = mod.scoreRole(role({ liveness: { factor: 0.8, source: label } }), w, needsSponsor);
-        const got = r.trace.gates.find((g) => g.factor === 'liveness')?.source;
-        if (got !== label) return `liveness was supplied source "${label}" but the trace reports "${got}"`;
+      // BOTH gates. An earlier version of this property checked liveness only,
+      // and a mutant that relabelled the timeline gate survived it -- a property
+      // named "a supplied source label is preserved" covering half the gates.
+      for (const gate of ['liveness', 'timeline']) {
+        for (const label of ['model-judgment', 'your-input', 'record']) {
+          const r = mod.scoreRole(role({ [gate]: { factor: 0.8, source: label } }), w, needsSponsor);
+          const got = r.trace.gates.find((g) => g.factor === gate)?.source;
+          if (got !== label) return `${gate} was supplied source "${label}" but the trace reports "${got}"`;
+          if (r.trace.gates.find((g) => g.factor === gate)?.defaulted) {
+            return `${gate} was supplied a factor by a caller but is reported as defaulted`;
+          }
+        }
       }
       return null;
     },
   },
   {
     id: 'G15',
-    name: 'the Apply and Consider boundaries sit where Ch.11 puts them, not where CONFIG says',
+    name: 'the Apply boundary sits where Ch.11 puts it, and the Consider floor has not drifted from its shipped placeholder',
     chapter: 'Ch.11 — decision threshold near 0.3',
     // Pinned to ABSOLUTE composites. Reading the thresholds out of CONFIG would
     // reproduce the M5 failure: a property that re-derives its expectation from
@@ -357,10 +365,29 @@ const PROPERTIES = [
         }
         prev = { rec, c: r.composite };
       }
+      // The sweep resolves to 0.001 and therefore cannot see `>=` become `>`.
+      // Hit the boundary exactly: Ch.11 says "at or above", so a composite of
+      // precisely 0.30 must Apply. A mutant flipping the comparison survived
+      // every swept value and died only here.
+      const exact = mod.scoreRole(
+        role({ sponsorship: { p: 0, tier: 'Proven', source: 'record' },
+               fit: { p: 1, source: 'model-judgment' } }), w, needsSponsor);
+      if (Math.abs(exact.composite - 0.30) > 1e-9) {
+        return `the exact-boundary fixture produced composite ${exact.composite}, expected 0.30 — the fixture, not the scorer, is wrong`;
+      }
+      if (exact.machine_recommendation !== 'Apply') {
+        return `a composite of exactly 0.30 gave ${exact.machine_recommendation}; Ch.11's threshold is inclusive, so it must Apply`;
+      }
       if (applyEdge === null) return 'no composite in [0,1] produced an Apply — the Apply band has vanished';
-      if (Math.abs(applyEdge - 0.30) > 0.005) return `the lowest Apply sits at composite ${applyEdge}, expected the Ch.11 threshold 0.30`;
+      if (Math.abs(applyEdge - 0.30) > 0.0011) return `the lowest Apply sits at composite ${applyEdge}, expected the Ch.11 threshold 0.30`;
       if (considerEdge === null) return 'no composite produced a Consider — the Consider band has vanished';
-      if (Math.abs(considerEdge - 0.20) > 0.005) return `the lowest Consider sits at composite ${considerEdge}, expected 0.20`;
+      // The sweep resolves to 0.001, so the tolerance is 0.0011 and not the 0.005
+      // it used to be -- a tolerance nine times coarser than the measurement lets
+      // a threshold move without the property noticing, which one did.
+      if (Math.abs(considerEdge - 0.20) > 0.0011) {
+        return `the lowest Consider sits at composite ${considerEdge}, expected 0.20 — the SHIPPED consider_floor, ` +
+          'which the scorer marks [VERIFY] as unpinned by Ch.11; this property asserts the code has not drifted from its own placeholder, not that 0.20 is correct';
+      }
       return null;
     },
   },
@@ -375,10 +402,56 @@ const PROPERTIES = [
       const { w, needsSponsor } = mod.applyProfile(mod.CONFIG.weights, NEEDS_SPONSOR_PROFILE);
       const only = (key) => mod.scoreRole(
         role({ sponsorship: { p: key === 'sponsorship' ? 1 : 0, tier: 'Proven', source: 'record' },
-               fit: { p: key === 'fit' ? 1 : 0, source: 'model-judgment' } }), w, needsSponsor).composite;
-      const sp = only('sponsorship'), ft = only('fit');
-      if (Math.abs(sp - 0.35) > 1e-9) return `sponsorship alone at p=1 contributes ${sp}, expected the Ch.11 weight 0.35`;
-      if (Math.abs(ft - 0.30) > 1e-9) return `fit alone at p=1 contributes ${ft}, expected the Ch.11 weight 0.30`;
+               fit: { p: key === 'fit' ? 1 : 0, source: 'model-judgment' },
+               role_quality: { p: key === 'role_quality' ? 1 : 0, source: 'model-judgment' } }),
+        w, needsSponsor).composite;
+      // All three channels, including role_quality. Its weight is 0.0 and marked
+      // [VERIFY] in the scorer -- unpinned by Ch.11 -- so this asserts the value
+      // the code currently ships, and says so, rather than dressing a placeholder
+      // as a chapter-pinned constant. If a maintainer gives role_quality weight,
+      // this property is SUPPOSED to fail: that is the conversation it forces.
+      const expected = { sponsorship: 0.35, fit: 0.30, role_quality: 0.0 };
+      for (const [key, want] of Object.entries(expected)) {
+        const got = only(key);
+        if (Math.abs(got - want) > 1e-9) {
+          return `${key} alone at p=1 contributes ${got}, expected ${want}` +
+            (key === 'role_quality'
+              ? ' — the shipped [VERIFY] placeholder, not a Ch.11 value; if this was changed deliberately, update the property and say so in the RUN_LOG'
+              : ' — the weight Ch.11 pins');
+        }
+      }
+      return null;
+    },
+  },
+  {
+    id: 'G17',
+    name: 'an above-threshold score with a soft spot is demoted to Consider, and the reason says which',
+    chapter: 'Ch.11 — sponsorship tier and timeline soften a recommendation short of blocking it',
+    // Zero coverage before this: every fixture in the suite carried tier "Proven"
+    // and a healthy timeline, so deleting the demotion branch entirely left the
+    // whole property suite green. A fixture set that only exercises the happy
+    // tier is a fixture set that cannot see the unhappy one.
+    run(mod) {
+      const { w, needsSponsor } = mod.applyProfile(mod.CONFIG.weights, NEEDS_SPONSOR_PROFILE);
+      for (const tier of ['Likely', 'Possible', 'Unknown']) {
+        const r = mod.scoreRole(role({ sponsorship: { p: 0.9, tier, source: 'record' } }), w, needsSponsor);
+        if (r.composite < 0.30) return `fixture for tier "${tier}" scored ${r.composite}, below the Apply band — the fixture is wrong`;
+        if (r.machine_recommendation !== 'Consider') {
+          return `sponsorship tier "${tier}" scored ${r.composite} and gave ${r.machine_recommendation}; a soft tier must demote to Consider`;
+        }
+        if (!/soft spot/i.test(r.reason) || !new RegExp(tier, 'i').test(r.reason)) {
+          return `tier "${tier}" was demoted but the reason does not name the soft spot: "${r.reason}"`;
+        }
+      }
+      // a soft TIMELINE demotes too, and a healthy role is not demoted
+      const soft = mod.scoreRole(role({ timeline: { factor: 0.5, source: 'your-input' } }), w, needsSponsor);
+      if (soft.composite >= 0.30 && soft.machine_recommendation !== 'Consider') {
+        return `a timeline of 0.5 scored ${soft.composite} and gave ${soft.machine_recommendation}, expected Consider`;
+      }
+      const healthy = mod.scoreRole(role(), w, needsSponsor);
+      if (healthy.machine_recommendation !== 'Apply') {
+        return `a healthy role gave ${healthy.machine_recommendation}, expected Apply — the demotion is firing when it should not`;
+      }
       return null;
     },
   },
@@ -420,6 +493,18 @@ const PROPERTIES = [
       if (sLive.source === mod.SRC.missing) {
         return 'a liveness factor that WAS supplied got labelled "missing"';
       }
+      // The trace was fixed and the sentence a human reads was not: a defaulted
+      // gate still produced "gates healthy". Fixing one field and leaving the
+      // adjacent one is how this defect survived its own fix.
+      {
+        const noLive = mod.scoreRole(role({ liveness: undefined }), w, needsSponsor);
+        if (noLive.machine_recommendation === 'Apply' && /gates healthy/i.test(noLive.reason)) {
+          return `a role with no liveness field was recommended ${noLive.machine_recommendation} with reason "${noLive.reason}" — no record produced that health`;
+        }
+        if (!/never checked|not verified|default/i.test(noLive.reason)) {
+          return `a defaulted gate is not surfaced in the human-readable reason: "${noLive.reason}"`;
+        }
+      }
       return null;
     },
   },
@@ -454,6 +539,13 @@ const PROPERTIES = [
 // harness exists to prevent).
 // ───────────────────────────────────────────────────────────────────────────
 const MUTANTS = [
+  {
+    id: 'M15',
+    name: 'the soft-spot demotion is removed, so a weak tier recommends Apply',
+    why: 'an unproven sponsorship signal would be presented with the same confidence as a proven one',
+    find: '    if (softSponsor || softTimeline) {',
+    replace: '    if (false) {',
+  },
   {
     id: 'M12',
     name: 'a supplied provenance label is overwritten with "record"',

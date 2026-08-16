@@ -145,7 +145,17 @@ function scoreRole(role, weights, needsSponsor) {
     if (softSponsor || softTimeline) {
       rec = 'Consider';
       reason = `above threshold (${fmt(composite)}) but one soft spot: ${softSponsor ? `sponsorship tier "${role.sponsorship.tier}"` : `timeline ${fmt(timeline)}`}`;
-    } else { rec = 'Apply'; reason = `composite ${fmt(composite)} ≥ ${CONFIG.apply_threshold}, gates healthy`; }
+    } else {
+      rec = 'Apply';
+      // "gates healthy" was printed even when a gate had no evidence behind it at
+      // all. The trace was corrected to say `missing`; this string, the one a human
+      // actually reads, went on asserting health nobody had checked. Same defect,
+      // one field over.
+      const unchecked = gates.filter((g) => g.defaulted).map((g) => g.key);
+      reason = unchecked.length
+        ? `composite ${fmt(composite)} ≥ ${CONFIG.apply_threshold}, but ${unchecked.join(' and ')} ${unchecked.length > 1 ? 'were' : 'was'} never checked — treated as open by default, not verified`
+        : `composite ${fmt(composite)} ≥ ${CONFIG.apply_threshold}, gates healthy`;
+    }
   } else if (composite >= CONFIG.consider_floor) {
     rec = 'Consider';
     reason = `composite ${fmt(composite)} in the Consider band [${CONFIG.consider_floor}, ${CONFIG.apply_threshold})`;

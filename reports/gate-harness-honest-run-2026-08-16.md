@@ -161,7 +161,9 @@ An override whose `reason` is whitespace (`"   "`) is falsy under `.trim()`, so 
 
 The mutation library only contains bugs I thought of. So I attacked the harness directly: **find an input where the scorer recommends something dangerous and every property still passes.**
 
-Found one on the second attempt — a role with no `liveness` field at all. The transcript below is **history**: it was produced against the scorer as it stood before the G12 fix, the command is elided for width, and it deliberately does not reproduce today — that non-reproduction is what the fix means.
+Found one on the second attempt — a role with no `liveness` field at all. The transcript below is **history**: it was produced against the scorer as it stood before the G12 fix, and the command is elided for width.
+
+I claimed here, for several drafts, that it "does not reproduce today." **That was wrong, and a reviewer had to point it out.** Three of its four lines reproduced verbatim — including `recommendation = Apply` — because I had fixed the *trace* and left the *reason string*. The audit record stopped lying about provenance; the sentence a human reads went on saying "gates healthy" about a gate nobody had checked. The same defect, one field over, hidden by a fix I had already congratulated myself for. `G12` now asserts the reason string as well, and the reason for a defaulted gate reads `liveness was never checked — treated as open by default, not verified`. What follows is the state at that time, before the fix, and it no longer reproduces:
 
 ```
 $ node -e "...scoreRole({sponsorship:{p:0.9},fit:{p:0.8},timeline:{factor:0.9}})"
@@ -194,7 +196,7 @@ It reported `ERROR` and failed the run rather than silently shrinking the denomi
 
 The same run also surfaced a genuine hole in my own suite: **`M5` survived.** Property G6 read `CONFIG.gate_zero` *from the module under test*, so when the mutant lowered the threshold to 0, the property lowered with it and passed. A test that re-derives its expectation from its subject cannot fail. G6 now pins absolute liveness probes (0.02 near-dead, 0.9 healthy) and asserts the configured threshold still sits between them.
 
-And the fix for that created a third instance: adding `M10` previously made every `9/9` and `14/14` in the recipe and card wrong inside one commit — failure mode **F3**, which I had written into the card two hours earlier. I corrected the prose and believed that closed it. §4.4a is what happened next.
+And the fix for that created a third instance: adding `M10` previously made every `9/9` and `15/15` in the recipe and card wrong inside one commit — failure mode **F3**, which I had written into the card two hours earlier. I corrected the prose and believed that closed it. §4.4a is what happened next.
 
 ### 4.4 Final run
 
@@ -215,17 +217,20 @@ PROPERTIES (against the shipped scorer)
   PASS  G10  every emitted term carries a source label from the allowed vocabulary
   PASS  G13  a gate can dampen or zero a composite, never amplify it
   PASS  G14  a supplied source label is preserved, never rewritten as a record
-  PASS  G15  the Apply and Consider boundaries sit where Ch.11 puts them, not where CONFIG says
+  PASS  G15  the Apply boundary sits where Ch.11 puts it, and the Consider floor has not drifted from its shipped placeholder
   PASS  G16  each vote channel contributes exactly the weight Ch.11 pins to it
+  PASS  G17  an above-threshold score with a soft spot is demoted to Consider, and the reason says which
   PASS  G12  a gate with no evidence is not labelled as though a record produced it
   PASS  G11  the Ch.11 worked example reproduces, including the ghost posting scoring 0
-  → 16/16 passed
+  → 17/17 passed
 
 MUTANTS (each must be killed — a survivor is a hole in the suite)
+  KILLED  M15  the soft-spot demotion is removed, so a weak tier recommends Apply
+         ↳ caught by G17
   KILLED  M12  a supplied provenance label is overwritten with "record"
          ↳ caught by G14
   KILLED  M13  the Apply threshold is raised far above Ch.11's value
-         ↳ caught by G15
+         ↳ caught by G15, G17, G12
   KILLED  M14  the sponsorship weight is quietly reduced
          ↳ caught by G16
   KILLED  M1  gate-as-vote: gates become weighted addends instead of multipliers
@@ -250,7 +255,7 @@ MUTANTS (each must be killed — a survivor is a hole in the suite)
          ↳ caught by G12
   KILLED  M9  source labels stripped from the emitted trace
          ↳ caught by G10, G14
-  → mutation score 14/14, none survived
+  → mutation score 15/15, none survived
 
 ✓ gate behaviour holds, and the suite detects every injected regression
 ```
@@ -320,8 +325,8 @@ got checked, got better. The layer nobody checked is where the fabrications were
 | Metric | Value | Counted by |
 |---|---|---|
 | Test files under `scripts/` before this branch | **0** | `git ls-tree -r upstream/main --name-only \| grep '^scripts/.*test'` |
-| Properties asserted / passing | **16 / 16** | `properties_total`, `properties_passed` |
-| Mutation score | **14 / 14** | `mutants_killed` / `mutants_total` |
+| Properties asserted / passing | **17 / 17** | `properties_total`, `properties_passed` |
+| Mutation score | **15 / 15** | `mutants_killed` / `mutants_total` |
 | Mutants that survived | **0** | `mutants_survived` |
 | Mutants that failed to apply | **0** | `mutants_not_applied` |
 | Live defects found in the shipped scorer | **2**, plus 1 contract-hardening fix counted separately (see below) | §4.1 (override truthiness), §4.2 (defaulted gate labelled `record`) |
@@ -348,7 +353,7 @@ I count it as **contract hardening, not a found defect**, and the metric table a
 - **Whether any of these postings is real.** Every fixture here is fictional or from the book's worked example. The harness proves a liveness factor of 0 zeroes the composite; it has no idea whether a given posting is alive. That is Ch.8's scanner, and a wrong liveness reading flows through a perfectly-behaved gate without tripping a single property.
 - **Whether the weights are right.** `role_quality: 0.0` is marked `[VERIFY]` in the scorer — unpinned by Ch.11 and by the design doc — which means the Ch.9 role-quality signal currently contributes nothing to any recommendation. The harness asserts the arithmetic is applied consistently. It cannot tell you the arithmetic is the right arithmetic, and no test can.
 - **Whether an unchecked gate should open or close.** §4.2 found the scorer treats a missing liveness reading as fully live. I judged the *labelling* a contract violation and fixed it; I judged the *default* a design decision and left it. A maintainer who disagrees is not contradicted by any evidence in this repo, because the repo contains none either way.
-- **Whether the mutant library is complete.** 14/14 covers fourteen regressions somebody thought of. The twelfth bug is not covered, and the honest reading of a perfect mutation score is "the suite catches what I imagined," not "the scorer is correct." Every defect found in this work was found by writing a *new* probe, never by the existing suite going red on its own.
+- **Whether the mutant library is complete.** 15/15 covers fifteen regressions somebody thought of. The twelfth bug is not covered, and the honest reading of a perfect mutation score is "the suite catches what I imagined," not "the scorer is correct." Every defect found in this work was found by writing a *new* probe, never by the existing suite going red on its own.
 - **Whether a failed property is the scorer's fault or mine.** The tool prints the failure and stops. On the first run it was the scorer; a lazier operator could equally have deleted property G8 and shipped a green board. Nothing in the code prevents that. The only thing standing between this harness and a comfortable lie is the person running it.
 
 ---

@@ -77,16 +77,55 @@ function joinWrapped(lines) {
 //
 // Only read-only commands on an explicit allowlist are run: a document is data,
 // and nothing in it should be able to execute an arbitrary shell line.
-const TRANSCRIPT_ALLOW = [
-  /^git diff upstream\/main\.\.\.HEAD --name-only$/,
-  /^git diff upstream\/main\.\.\.HEAD --name-only \| grep -cE "\^\(data\/ats\/\|private\/\)"$/,
-  /^grep -rilE "@\(gmail\|northeastern\|yahoo\|outlook\)\\\." \$\(git diff upstream\/main\.\.\.HEAD --name-only\) \| wc -l$/,
-  /^npm run score:gates$/,
-  /^npm run doctor$/,
-  /^npm run verify$/,
-  /^node scripts\/score\/gate-harness\.mjs$/,
-  /^find \. -path \.\/node_modules -prune -o .*-print$/,
-];
+// EXACT literals, not patterns. A previous version allowlisted the test-baseline
+// command with a `.*` in the middle, and `.*` spans `;` and `$(...)` -- so a
+// document could append any shell it liked and the checker would run it and then
+// report green. A document is data. Matching a command against a fixed string
+// removes the injection surface entirely: an unrecognised command is refused,
+// never executed, and the fence must instead be marked as history.
+
+// A maintainer's clone has no `upstream` remote, and the previous version hard-
+// coded `upstream/main` in four places: on their machine this script reported
+// four false failures, including a PII count of 4 where the truth is 0. Resolve
+// the comparison base instead, and when none exists say so and skip the checks
+// that need one rather than inventing failures.
+// Only `upstream/main` will do. A maintainer's clone resolves `origin/main` to a
+// DIFFERENT commit, and the diff-derived claims in these documents -- the file
+// count, the privacy transcripts -- are statements about this PR's diff against
+// the canonical upstream. Comparing them to some other base does not test them,
+// it manufactures failures, which is what the previous fallback chain did: four
+// false problems on a fresh clone, including a PII count of 4 where it is 0.
+function resolveBase() {
+  try {
+    execFileSync('git', ['rev-parse', '--verify', '--quiet', 'upstream/main'], { cwd: REPO, stdio: 'ignore' });
+    return 'upstream/main';
+  } catch { return null; }
+}
+const BASE = resolveBase();
+
+const TRANSCRIPT_ALLOW = new Map([
+  ['git diff upstream/main...HEAD --name-only',
+   () => run('git', ['diff', `${BASE}...HEAD`, '--name-only'])],
+  ['git diff upstream/main...HEAD --name-only | grep -cE "^(data/ats/|private/)"',
+   () => String(run('git', ['diff', `${BASE}...HEAD`, '--name-only'])
+     .split('\n').filter((f) => /^(data\/ats\/|private\/)/.test(f)).length)],
+  ['grep -rilE "@(gmail|northeastern|yahoo|outlook)\\." $(git diff upstream/main...HEAD --name-only) | wc -l',
+   () => {
+     const files = run('git', ['diff', `${BASE}...HEAD`, '--name-only']).split('\n').filter(Boolean);
+     const re = /@(gmail|northeastern|yahoo|outlook)\./i;
+     return String(files.filter((f) => {
+       try { return re.test(fs.readFileSync(path.join(REPO, f), 'utf8')); } catch { return false; }
+     }).length);
+   }],
+  ['find . -path ./node_modules -prune -o \\( -name "*.test.*" -o -name "*.spec.*" -o -name test -type d \\) -print',
+   () => run('find', ['.', '-path', './node_modules', '-prune', '-o', '(', '-name', '*.test.*',
+     '-o', '-name', '*.spec.*', '-o', '-name', 'test', '-type', 'd', ')', '-print'])],
+  ['npm run score:gates', () => run('npm', ['run', 'score:gates'])],
+  ['npm run doctor', () => run('npm', ['run', 'doctor'])],
+  ['npm run verify', () => run('npm', ['run', 'verify'])],
+  ['node scripts/score/gate-harness.mjs', () => run('node', ['scripts/score/gate-harness.mjs'])],
+]);
+
 
 // `npm run X` prints a two-line banner before the script's own output. Nobody
 // pastes it, so strip it before diffing rather than demanding it be pasted.
@@ -100,7 +139,11 @@ function reexecuteTranscripts(label, lines, problems, fenceIsHistorical) {
     while (j < lines.length && !/^\s*```/.test(lines[j])) j++;
     const body = lines.slice(open + 1, j);
     i = j + 1;
-    if (!body.length || !/^\$ /.test(body[0])) continue;         // not a transcript
+    // Any `$` line anywhere in the fence makes it a transcript. Testing only the
+    // first line meant a single leading comment ("# terminal — 2026-08-16")
+    // disabled re-execution for the entire block, which is exactly how a
+    // fabricated transcript would be dressed.
+    if (!body.some((l) => /^\$\s/.test(l))) continue;
     if (fenceIsHistorical(open)) continue;                        // prose says it is history
 
     // Split into (command, expected-output) pairs.
@@ -115,13 +158,17 @@ function reexecuteTranscripts(label, lines, problems, fenceIsHistorical) {
     }
     for (const line of joined) {
       if (/^\$\s*#/.test(line)) continue;
-      if (/^\$\s/.test(line)) { if (cur) pairs.push(cur); cur = { cmd: line.replace(/^\$\s*/, '').trim(), out: [] }; }
+      if (/^\$\s/.test(line)) { if (cur) pairs.push(cur); cur = { cmd: line.replace(/^\$\s*/, '').replace(/\s+/g, ' ').trim(), out: [] }; }
       else if (cur) cur.out.push(line);
     }
     if (cur) pairs.push(cur);
 
     for (const { cmd, out } of pairs) {
-      if (!TRANSCRIPT_ALLOW.some((re) => re.test(cmd))) {
+      // Transcripts that compare against upstream can only be checked where
+      // upstream exists. Skipping is honest; failing them is not.
+      if (!BASE && /upstream\/main/.test(cmd)) continue;
+      const runner = TRANSCRIPT_ALLOW.get(cmd);
+      if (!runner) {
         problems.push([label, open + 1,
           (cmd.includes('...')
             ? `pasted transcript runs an elided command (\`${cmd}\`), which by construction cannot be re-executed`
@@ -130,10 +177,8 @@ function reexecuteTranscripts(label, lines, problems, fenceIsHistorical) {
         continue;
       }
       let actual;
-      try {
-        actual = execFileSync('bash', ['-lc', cmd], { cwd: REPO, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-      } catch (e) { actual = ((e.stdout || '') + (e.stderr || '')).toString(); }
-      actual = stripNpmBanner(actual);
+      try { actual = runner(); } catch (e) { actual = ((e.stdout || '') + (e.stderr || '')).toString(); }
+      actual = stripNpmBanner(String(actual));
       const norm = (t) => t.replace(/\r/g, '').split('\n').map((l) => l.trim()).filter(Boolean);
       const wl = norm(out.join('\n')), gl = norm(actual);
       if (!wl.length) continue;
@@ -199,11 +244,17 @@ const EXTRA = !PKG_PRESENT ? [] : ['README.md', 'PORTFOLIO-PIECE.md', 'ATTESTATI
 
 // A non-current count is legitimate only as history. These markers must appear
 // in the SAME sentence. This is a context test, not a value allowlist.
+// A fence is a block of machine output, and exempting one is a bigger claim than
+// exempting a number in a sentence. "I ran this earlier" must not buy it: only a
+// phrase that actually asserts the output is superseded will do.
+const FENCE_MARKER =
+  /\b(at (that|the) (time|point)|no longer|used to|superseded|an? (earlier|previous) (draft|version)|the (earlier|previous) version|before the [\w.]{0,12} ?(fix|change)|prior to the [\w.]{0,12} ?(fix|change)|state at that time|this is history|pre-fix|does not reproduce)\b/i;
+
 const HISTORICAL_MARKER =
   // "before", "prior" and "stopped" are ordinary words, not claims about time.
   // "...12/12 before you touch anything" is a present-tense claim that used to be
   // waved through. A marker now has to actually assert that the value is history.
-  /\b(earlier|previously|used to|no longer|at (that|the) (time|point)|(on|the) (its |the )?first run|originally|then reported|was wrong|had been|now stale|superseded|an earlier (draft|version)|stated at the time|at the time of writing|historic\w*|this is history|pre-fix|before the [\w.]{0,12} ?(fix|change)|prior to the [\w.]{0,12} ?(fix|change))\b/i;
+  /\b(earlier|previously|used to|no longer|at (that|the) (time|point)|(on|the) (its |the )?first run|originally|then reported|was wrong|had been|now stale|superseded|an? (earlier|previous) (draft|version)|the (earlier|previous) version|stated at the time|at the time of writing|historic\w*|this is history|pre-fix|before the [\w.]{0,12} ?(fix|change)|prior to the [\w.]{0,12} ?(fix|change))\b/i;
 
 // The old map ran nine..fourteen, so "eight properties" and "twenty mutants"
 // were both outside it and both slipped. One..thirty now, in both directions.
@@ -214,6 +265,8 @@ const WORDS = ['one','two','three','four','five','six','seven','eight','nine','t
   'twenty-nine','thirty'];
 WORDS.forEach((w, k) => { WORD[k + 1] = w; });
 const WORD_VALUE = (w) => WORDS.indexOf(String(w).toLowerCase()) + 1;
+// Longest-first, or the alternation matches "twenty" inside "twenty-six".
+const WORDS_RE = [...WORDS].sort((a, b) => b.length - a.length).join('|');
 
 function run(cmd, args) {
   try {
@@ -264,7 +317,10 @@ function main() {
       selfTestStale = 'the recorded self-test result predates the current injection suite'
         + ' - run: npm run score:gates:selftest';
     } else {
-      if (rec.stale) {
+      if (rec.skipped || rec.scope === 'partial') {
+        selfTestStale = `the recorded self-test skipped ${rec.skipped} injection(s), so its score covers less than the suite`
+          + ' - re-run with the package present, or quote no self-test score';
+      } else if (rec.stale) {
         selfTestStale = `the recorded self-test ran with ${rec.stale} stale anchor(s), so its score is not comparable`
           + ' - repair the anchors and re-run: npm run score:gates:selftest';
       } else { selfTestCaught = rec.caught; selfTestTotal = rec.total; }
@@ -360,7 +416,7 @@ function main() {
           // Testing the whole paragraph meant a lead sentence disclosing a past
           // mistake exempted the current transcript printed underneath.
           const ss = sentences(all[k]).filter((x) => x.trim());
-          return HISTORICAL_MARKER.test(ss.length ? ss[ss.length - 1] : all[k]);
+          return FENCE_MARKER.test(ss.length ? ss[ss.length - 1] : all[k]);
         }
         return false;
       });
@@ -407,15 +463,23 @@ function main() {
         // "each mutant carries one real regression" and "three were demanded by a
         // property" are not claims about the size of the suite. A total is plural,
         // is at least five, and does not sit in a distributive clause.
-        const notATotal = /\b(each|per|carries|carrying|demanded|apiece|exit code)\b/i.test(sent);
+        const DISTRIBUTIVE = /\b(each|per|apiece|carries|carrying|demanded|exit code)\b/i;
+        // Scoped to the four words before the number, not the whole sentence:
+        // "asserts 12 properties, each drawn from Ch.11" used to disable the check
+        // on "12" because the word "each" appeared later in a different clause.
+        const notATotalAt = (idx) => DISTRIBUTIVE.test(sent.slice(Math.max(0, idx - 40), idx));
         // Digit form as well as word form: "12 mutants" used to slip because
         // only nine..fourteen were covered.
         // The self-test score, quoted in words, checked against the recorded run.
         // It is deliberately not written as a ratio: a bare N/M would have to be
         // a "current value" for the ratio check, and the two scores are unrelated.
-        if (!asChild && /\b(caught|planted|injection)/i.test(sent)) {
-          for (const m of sent.matchAll(/\b(nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen)\b/gi)) {
-            const n = ['','','','','','','','','','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen'].indexOf(m[1].toLowerCase());
+        // Only sentences that are actually about the self-test. Keying on "caught" or
+        // "defects" alone made every ordinary sentence a candidate; keying on
+        // "planted" alone let "plants" walk through.
+        if (!asChild && /(self-?test|injection|inject\w*|plant\w*|check-doc-counts|score:gates:selftest)/i.test(sent)) {
+          for (const m of sent.matchAll(new RegExp(String.raw`\b(${WORDS_RE})\b`, 'gi'))) {
+            const n = WORD_VALUE(m[1]);
+            if (n < 5) continue;   // small numbers in these sentences are prose, not scores
             if (n !== selfTestCaught && n !== selfTestTotal && !HISTORICAL_MARKER.test(sent)) {
               problems.push([label, i + 1, `self-test sentence says "${m[1]}" but the recorded run is ` +
                 (selfTestCaught == null ? 'absent - run npm run score:gates:selftest' : `${selfTestCaught} caught of ${selfTestTotal}`)]);
@@ -423,7 +487,7 @@ function main() {
           }
         }
         // A ratio expressed as a percentage was unchecked entirely.
-        for (const m of sent.matchAll(/\b(\d{1,3})\s*%\s+of\s+((?:\w+\s+){0,3}?)(propert\w+|mutants?|regressions?|invariants?)/gi)) {
+        for (const m of sent.matchAll(/\b(\d{1,3})\s*(?:%|percent)\s+of\s+(?:the\s+)?((?:\w+\s+){0,3}?)(propert\w+|mutants?|regressions?|invariants?)/gi)) {
           const want = /propert|invariant/i.test(m[3]) ? P : M;
           const pct = Math.round(100 * (/propert|invariant/i.test(m[3]) ? PP / P : MK / M));
           if (Number(m[1]) !== pct && !HISTORICAL_MARKER.test(sent)) {
@@ -435,8 +499,8 @@ function main() {
             problems.push([label, i + 1, `says "${m[0]}" but a live count finds ${nPy}`]);
           }
         }
-        for (const m of sent.matchAll(/\b(\d{1,3})\s+((?:\w+\s+){0,3}?)(propert(?:ies)|mutants|regressions|invariants|assertions|gate checks|scenarios)\b/gi)) {
-          if (notATotal) continue;
+        for (const m of sent.matchAll(/\b(\d{1,3})\s+((?:\w+\s+){0,3}?)(propert(?:ies|y)?[ -]?(?:checks?|probes?|tests?)?|mutants|regressions|invariants|assertions|gate[ -](?:checks?|probes?|tests?)|probes?|scenarios|cases)\b/gi)) {
+          if (notATotalAt(m.index)) continue;
           if (/\bfiles?\b/i.test(m[2])) continue;
           if (Number(m[1]) < 5) continue;
           const want = /propert|invariant/i.test(m[3]) ? P : M;
@@ -445,8 +509,8 @@ function main() {
           }
         }
         // Allow up to three intervening words: "twelve gate properties" used to slip.
-        for (const m of sent.matchAll(new RegExp(String.raw`\b(${WORDS.join('|')})\s+((?:\w+\s+){0,5}?)(propert(?:ies)|mutants|regressions|invariants|assertions|gate checks|scenarios)`, 'gi'))) {
-          if (notATotal) continue;
+        for (const m of sent.matchAll(new RegExp(String.raw`\b(${WORDS_RE})\s+((?:\w+\s+){0,5}?)(propert(?:ies|y)?[ -]?(?:checks?|probes?|tests?)?|mutants|regressions|invariants|assertions|gate[ -](?:checks?|probes?|tests?)|probes?|scenarios|cases)`, 'gi'))) {
+          if (notATotalAt(m.index)) continue;
           if (WORD_VALUE(m[1]) < 5) continue;
           const want = /propert|invariant/i.test(m[3]) ? P : M;
           if (m[1].toLowerCase() !== WORD[want] && !historical) {
@@ -470,9 +534,18 @@ function main() {
   }
 
   // ── 4. the diff's own file count, quoted in prose, must match reality ─────
-  const nFiles = run('git', ['diff', 'upstream/main...HEAD', '--name-only']).trim().split('\n').filter(Boolean).length;
+  // Without upstream there is no meaningful file count to compare against, and
+  // manufacturing one is worse than skipping the check.
+  const skipDiffChecks = !BASE;
+  const nFiles = BASE
+    ? run('git', ['diff', `${BASE}...HEAD`, '--name-only']).trim().split('\n').filter(Boolean).length
+    : null;
+  if (nFiles === null) {
+    console.log('note: no upstream/main, origin/main or main to compare against — file-count and');
+    console.log('      transcript checks that need a base are skipped on this clone.\n');
+  }
   for (const [label, abs] of files) {
-    if (!fs.existsSync(abs)) continue;
+    if (skipDiffChecks || !fs.existsSync(abs)) continue;
     fs.readFileSync(abs, 'utf8').split('\n').forEach((line, i) => {
       // Scope the marker test to the SENTENCE, not the line. Testing the whole
       // line let one clause's "previously" excuse a stale claim in another --
@@ -487,10 +560,10 @@ function main() {
         const sent = flat(rawSent);
         // Only sentences actually talking about the change set. "0 files matching
         // *.test.*" is a statement about the test baseline, not about the diff.
-        if (!/\b(diff|PR|pull request|branch|change ?set|contribution|commit)\b/i.test(sent)) continue;
+        if (!/\b(diff|PR|pull request|branch|change ?set|contribution|commit|adds?|added|this work|touches)\b/i.test(sent)) continue;
         for (const m of sent.matchAll(/\b(\d{1,3})\s+files\b/g)) {
           if (Number(m[1]) !== nFiles && !HISTORICAL_MARKER.test(sent)) {
-            problems.push([label, i + 1, `claims "${m[0]}" but the diff against upstream/main has ${nFiles}`]);
+            problems.push([label, i + 1, `claims "${m[0]}" but the diff against ${BASE} has ${nFiles}`]);
           }
         }
       }

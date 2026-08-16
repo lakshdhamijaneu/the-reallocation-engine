@@ -36,14 +36,14 @@ A single character — `*` becoming `+` — turns a gate into a vote, and nothin
 
 `scripts/score/gate-harness.mjs` — a gate-behaviour harness, in two halves.
 
-**Half one: properties.** Sixteen invariants asserted against the shipped scorer. A gate can dampen or zero a composite but never amplify one — factors are clamped to [0,1] and anything out of range is recorded rather than silently normalised (G13). A closed gate zeroes the composite across all 27 combinations of the three vote channels. Halving a gate halves the composite. An undocumented override is ignored *and* flagged. Every emitted term carries a source label. The book's worked example reproduces, ghost posting included.
+**Half one: properties.** Seventeen invariants asserted against the shipped scorer. A gate can dampen or zero a composite but never amplify one — factors are clamped to [0,1] and anything out of range is recorded rather than silently normalised (G13). A closed gate zeroes the composite across all 27 combinations of the three vote channels. Halving a gate halves the composite. An undocumented override is ignored *and* flagged. Every emitted term carries a source label. The book's worked example reproduces, ghost posting included.
 
-**Half two: mutants — and this is the part that matters.** The scorer was already correct, so properties written against it pass on day one and prove nothing about whether they would notice the bug *coming back*. So the harness generates fourteen deliberately-broken copies of the scorer, each carrying one real regression, and checks that the properties kill each one.
+**Half two: mutants — and this is the part that matters.** The scorer was already correct, so properties written against it pass on day one and prove nothing about whether they would notice the bug *coming back*. So the harness generates fifteen deliberately-broken copies of the scorer, each carrying one real regression, and checks that the properties kill each one.
 
 ```
-role-scorer.mjs ──┬─► [properties] ─────────────────► 16/16 pass
+role-scorer.mjs ──┬─► [properties] ─────────────────► 17/17 pass
                   │
-                  └─► [mutate ×14] ─► [properties] ─► 14/14 killed
+                  └─► [mutate ×15] ─► [properties] ─► 15/15 killed
                         │
                         ├─ M1  gates become addends      (the named build failure)
                         ├─ M3  gates clamped, can't zero
@@ -76,13 +76,13 @@ gate trace     = [{"factor":"liveness","multiplier":1,"source":"record"}]
 
 A posting whose liveness was **never checked** is recommended Apply, with the reason "gates healthy", and an audit line claiming a *record* produced that `1`. No record produced it — it is the scorer's default. Every property that existed at that point — eleven of them — passed while this was true.
 
-I fixed the label, not the default. A defaulted gate now carries `source: "missing"` and appears in `trace.gates_defaulted`. Changing the default from open to closed would flip real Apply/Skip decisions on any pipeline where the scanner hasn't run — that is a maintainer's design call, not a testing contribution's, and I raised it as the open question on the PR rather than deciding it for them.
+I fixed the label, not the default — and, it turned out, only half the label. A defaulted gate now carries `source: "missing"` and appears in `trace.gates_defaulted`. That fix shipped, and it was incomplete for four drafts: the machine-readable trace told the truth while the human-readable `reason` string still read "gates healthy" about the same unchecked gate. An independent reviewer found it by re-running my own transcript and noticing that the output I had described as no-longer-reproducing still reproduced. Both fields now say the same thing, and a property pins the sentence, not just the trace. Changing the default from open to closed would flip real Apply/Skip decisions on any pipeline where the scanner hasn't run — that is a maintainer's design call, not a testing contribution's, and I raised it as the open question on the PR rather than deciding it for them.
 
 | | Before | After |
 |---|---|---|
-| Test files under `scripts/` | 0 | 1 harness, 16 properties |
-| Tests covering the decision core | 0 | 16 properties + 14 mutants |
-| Regressions provably detected | — | 14 / 14 |
+| Test files under `scripts/` | 0 | 1 harness, 17 properties |
+| Tests covering the decision core | 0 | 17 properties + 15 mutants |
+| Regressions provably detected | — | 15/15 |
 | Live defects in the decision core | 2, undetected | 2, fixed and pinned by a property + mutant each |
 | Behaviour change for documented overrides | — | none (`5 roles → Apply 2 · Consider 1 · Skip 2`, identical) |
 
@@ -93,7 +93,7 @@ The engine's governing rule is that a number must be a record, a script output, 
 - **Script output:** every count in the audit, the recipe and this page — property totals, mutation score, `killed_by` lists — is read out of the generated JSON, and `npm run score:gates:docs` fails the build if any of them drifts from a live run.
 - **Record:** the Ch.11 worked-example fixture; the weights the chapter pins.
 - **Your-input (synthetic):** the fictional roles the harness builds for itself.
-- **`[VERIFY]` — known-unpinned:** `role_quality: 0.0`, which means one of the engine's four evidence channels currently contributes nothing to any recommendation. I did not change it; I documented that the harness asserts the arithmetic is *consistent*, not that it is *right*.
+- **`[VERIFY]` — known-unpinned:** `role_quality: 0.0`, which means one of the engine's three weighted vote channels currently contributes nothing to any recommendation. I did not change it; I documented that the harness asserts the arithmetic is *consistent*, not that it is *right*.
 - **Human judgment, labelled:** whether a failing property is a scorer bug or a harness bug. The tool prints the failure and exits non-zero. It does not guess, and both times it fired I recorded who decided and why.
 
 I enforce this on myself mechanically, and I did not enforce it well enough. Adding the tenth mutant previously made every count in my recipe and card wrong inside a single commit — a failure mode I had *written down* two hours earlier. I corrected the prose and declared the problem solved. It wasn't: a blind reviewer previously found that same `9/9` still being printed by **the harness itself**, from a hand-typed string in its own limits section, while it computed `10/10` four lines above. The count is now interpolated from the report object, and the lesson is the uncomfortable one — I checked the documents I had written and not the tool that writes documents.
@@ -111,7 +111,7 @@ I enforce this on myself mechanically, and I did not enforce it well enough. Add
 
 The harness proves a liveness factor of `0` zeroes the composite. It has no idea whether a given posting is actually dead. That is a different component — the ATS scanner — and a wrong liveness reading flows through a perfectly-behaved gate without tripping a single property.
 
-So `14/14` means: fourteen regressions somebody thought of are covered. It is not evidence the scorer is correct, and it must never be quoted as if it were. Worth stating plainly, because it is the honest reading: **every defect found in this work was found by writing a new probe. The existing suite never went red on its own.** A green board is a statement about the imagination of whoever wrote the tests.
+So `15/15` means: fifteen regressions somebody thought of are covered. It is not evidence the scorer is correct, and it must never be quoted as if it were. Worth stating plainly, because it is the honest reading: **every defect found in this work was found by writing a new probe. The existing suite never went red on its own.** A green board is a statement about the imagination of whoever wrote the tests.
 
 ## Demo
 
@@ -124,12 +124,12 @@ npm run score:gates
 No network, no third-party packages, no private data — Node standard library only, fixtures fictional or from the public worked example. Runs in about a second.
 
 ```
-  → 16/16 passed
-  → mutation score 14/14, none survived
+  → 17/17 passed
+  → mutation score 15/15, none survived
 ✓ gate behaviour holds, and the suite detects every injected regression
 ```
 
-To watch it fail on purpose, open `scripts/score/role-scorer.mjs` and change `voteSum * gateProduct` to `voteSum + gateProduct`. Under that deliberate break the run drops to `7/16 passed`, and under the same deliberate break the mutation score drops to `11/14` with three `ERROR`s, because three mutant anchors stop matching the edited source — the drift-detection path doing its job. The first property reports:
+To watch it fail on purpose, open `scripts/score/role-scorer.mjs` and change `voteSum * gateProduct` to `voteSum + gateProduct`. Under that deliberate break the run drops to `8/17 passed`, and under the same deliberate break the mutation score drops to `12/15` with three `ERROR`s, because three mutant anchors stop matching the edited source — the drift-detection path doing its job. The first property reports:
 
 ```
 votes(s=0,f=0.5,q=0) with liveness 0 gave composite 0.15, expected 0

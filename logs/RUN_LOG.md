@@ -156,8 +156,8 @@ private emails, or sensitive application notes.
 - **Recipe:** case-gate-behavior-harness v0.1.0 (new; status RUNNABLE-SAMPLE)
 - **Inputs:** `npm run score:gates -- --audit reports/generated/gate-harness-2026-08-16.md`; fixtures = `data/examples/ch11-roles.json` (Ch.11 worked example, fictional) + synthetic roles built in the harness. No private data, no `data/ats/`, no network.
 - **Outputs:** `reports/generated/gate-harness-2026-08-16.{md,json}`, `reports/gate-harness-honest-run-2026-08-16.md` (attestation + honest run), `scripts/score/gate-harness.mjs`, `scripts/score/gate-harness.card.md`, `npm run score:gates`
-- **Gap closed:** the repository has **zero tests under `scripts/`** and no JavaScript test file anywhere; nothing covered the decision core. (Correction, after blind review: an earlier version of this entry said "zero test files" full stop. That was false — `data/80-days-to-stay/ats-scripts/tests/` holds 45 Python test functions. The `find` behind the claim used JS-only patterns and could not see them.) Ch.11's central claim about the decision core is structural — liveness and timeline are multipliers, not addends — and nothing checked it. The harness asserts 16 properties and then runs 14 mutants (deliberately broken scorer copies) to prove the properties would notice the regression coming back.
-- **Result:** properties 16/16 · mutation score 14/14 · survivors 0 · not-applied 0 · exit 0. Scorer CLI unchanged: `✓ scored 5 roles → Apply 2 · Consider 1 · Skip 2 (skip 40%)` before and after.
+- **Gap closed:** the repository has **zero tests under `scripts/`** and no JavaScript test file anywhere; nothing covered the decision core. (Correction, after blind review: an earlier version of this entry said "zero test files" full stop. That was false — `data/80-days-to-stay/ats-scripts/tests/` holds 45 Python test functions. The `find` behind the claim used JS-only patterns and could not see them.) Ch.11's central claim about the decision core is structural — liveness and timeline are multipliers, not addends — and nothing checked it. The harness asserts 17 properties and then runs 15 mutants (deliberately broken scorer copies) to prove the properties would notice the regression coming back.
+- **Result:** properties 17/17 · mutation score 15/15 · survivors 0 · not-applied 0 · exit 0. Scorer CLI unchanged: `✓ scored 5 roles → Apply 2 · Consider 1 · Skip 2 (skip 40%)` before and after.
 - **Found — live defect 1 (override truthiness).** First run failed property G8 against the shipped scorer: an override whose `reason` is whitespace received the "ignored" warning and was then **applied anyway**, because the emitted recommendation was selected with `overridden && overridden.reason` — falsy under `.trim()`, truthy on its own. The record said ignored; the decision said Apply. Fixed (`overrideDocumented` computed once, used for both the recommendation and the `⟵ override` render cell). Mutant `M8` re-injects it.
 - **Found — live defect 2 (defaulted gate labelled as a record).** Deliberate break attempt: a role with **no `liveness` field at all** scored `Apply 0.4995`, reason `gates healthy`, trace `liveness 1 [record]` — but no record produced that 1; it is the `?? 1` default. Absence of evidence printing as evidence, inside the component meant to enforce the opposite. Fixed the **label only**: defaulted gates now carry `source: "missing"` and appear in `trace.gates_defaulted`. **Deliberately did not change the default from open to closed** — that flips real Apply/Skip decisions wherever the scanner has not run, and is a maintainer's design call. Property `G12` + mutant `M10` pin the labelling. Raised as the open question in the PR.
 - **Found — hole in my own suite.** The first mutation run had `M5` **surviving**: property G6 read `CONFIG.gate_zero` *from the module under test*, so when the mutant lowered the threshold the property lowered with it. A test that re-derives its expectation from its subject cannot fail. G6 now pins absolute probes (0.02 near-dead, 0.9 healthy) and asserts the configured threshold sits between them.
@@ -165,14 +165,14 @@ private emails, or sensitive application notes.
 - **Scorer edits, sanctioned and bounded (5):** `export` block, `main()` guard (CLI unchanged on direct run, silent on import), the G8 bugfix, the G12 provenance fix, and the G13 range clamp — gate factors are clamped to [0,1] and out-of-range inputs recorded in `trace.gates_out_of_range`, since Ch.11 gives a gate no power to amplify a composite. No weight, threshold, or classification logic touched.
 - **Third review round — the prose, not the tool.** A blind grader found the instrument clean (no hand-typed count anywhere in `renderAudit()`) and the documents around it stale: five mutation scores left at the pre-`M11` value, a regression count still spelled out in the old number, a reproduce instruction quoting a properties result that no run produces, and a pasted `doctor` transcript one recipe higher than this branch reports. Also: the summary line previously printed a mutation score with "none survived" while three mutant anchors had failed to apply, which reads clean when it is not.
 - **Fixed structurally, not by hand.** Added `scripts/score/check-doc-counts.mjs` (`npm run score:gates:docs`): it reads the generated audit JSON as the source of truth, diffs every count quoted in the recipe, card, attestation, portfolio and this log against it, verifies every `G`/`M` id named in prose exists in the code, and flags any property or mutant that exists but is described in no document. It found five more problems on first run than the manual sweep had. Historical figures were previously allowlisted individually with a stated reason. That design is gone: an allowlist is a place to write down the exact value a reviewer just flagged, and it was, so the checker now has no list of permitted values at all — a non-current number must sit in a sentence that says it is history. The mutation summary now names unapplied anchors on the same line as the score.
-- **Open issues:** whether an unchecked gate should open or close is unresolved and is a maintainer decision, not a testing one. `role_quality: 0.0` remains `[VERIFY]` — the Ch.9 signal still contributes nothing to any recommendation. The mutant library covers fourteen regressions somebody thought of; a perfect mutation score is not evidence the scorer is correct. Every defect above was found by writing a *new* probe, never by the existing suite going red on its own.
+- **Open issues:** whether an unchecked gate should open or close is unresolved and is a maintainer decision, not a testing one. `role_quality: 0.0` remains `[VERIFY]` — the Ch.9 signal still contributes nothing to any recommendation. The mutant library covers fifteen regressions somebody thought of; a perfect mutation score is not evidence the scorer is correct. Every defect above was found by writing a *new* probe, never by the existing suite going red on its own.
 
-**Later the same day — the checker got audited too.** `npm run score:gates:selftest` plants fourteen defects
+**Later the same day — the checker got audited too.** `npm run score:gates:selftest` plants twenty-six defects
 in the documents and requires `check-doc-counts.mjs` to report each one. On its first run it previously
 caught only ten of them. The four it missed then were live holes: the file-count check read the whole line where the slash check correctly read the sentence,
 so a claim sharing a paragraph with the word "previously" was exempt; inverted ratios were skipped wholesale
 as dates, letting an impossible score through; counts written in digits rather than words went unchecked; and
-the Python-test baseline was a number nobody re-measured. All four fixed; the suite now catches thirteen, and the recorded result is written to `reports/generated/doc-checker-selftest.json`. The fourteenth is a
+the Python-test baseline was a number nobody re-measured. All four fixed; the suite now catches twenty-five, and the recorded result is written to `reports/generated/doc-checker-selftest.json`. The one it does not catch is a
 valid identifier substituted for another valid identifier, which an existence check cannot see by
 construction; it is documented in the card and the attestation rather than closed.
 
@@ -190,7 +190,7 @@ Paragraphs are now joined before scanning.
 **An independent adversarial review then found the two worst things in this contribution, and both were transcripts.**
 Attestation §4.4, the section headed "Final run", previously pasted a property table one row short of the total it claimed underneath it — output no run
 has ever produced. The ethics-gate paste in §2 listed eleven paths and concluded
-in the surrounding prose that the change set was thirteen files, in the very paragraph that criticises an earlier
+in the surrounding prose that the change set was larger than the paste showed, in the very paragraph that criticises an earlier
 version of itself for pasting a stale snapshot. Neither was catchable by counting numbers near a fence, which is
 all the checker did.
 
@@ -214,8 +214,8 @@ contribution is proudest of finding. `G10` checked that every provenance label i
 a label that is valid but **wrong** — a model judgment re-emitted as `record` — passed it. Decision thresholds
 and per-channel weights were uncovered entirely: the Apply boundary could move from 0.30 to 0.90, or the
 sponsorship weight from 0.35 to 0.30, with every gate property still green. `G14`, `G15` and `G16` close those,
-each pinned to absolute values rather than to `CONFIG`, and `M12`, `M13` and `M14` prove they fire. Sixteen
-properties, fourteen mutants.
+each pinned to absolute values rather than to `CONFIG`, and `M12`, `M13` and `M14` prove they fire. Seventeen
+properties, fifteen mutants.
 
 Two further corrections from the same review. A mutant that fails to parse was being **counted as killed** on
 the reasoning that it "cannot ship" — but it was detected by the parser, not by the property suite, which put an
@@ -223,3 +223,31 @@ inflation path directly into the headline number. It is now reported STILLBORN a
 npm scripts hardcoded a path under `$HOME/Desktop`, so they failed on any other machine; the package location is
 opt-in through `CAPSTONE_PACKAGE_DIR` and its absence now shrinks the self-test denominator instead of aborting
 the run.
+
+**A further review found worse, and most of it was in the checker rather than the harness.** The transcript
+allowlist matched the test-baseline command with a `.*`, and `.*` spans `;` and `$(...)`: a document could append
+any shell it liked, and the checker would execute it through `bash -lc` and then report green. The comment four
+lines above that regex says a document is data and nothing in it should be able to execute a shell line. It could.
+The allowlist is now a map of exact literals to argv-based runners, with no shell at all. Separately, transcript
+re-execution tested only the *first* line of a fence for a `$` prompt, so one leading comment line switched it off
+for the whole block — a fabricated run under a sentence claiming it was captured verbatim went straight through.
+Any `$` line in a fence now makes it a transcript.
+
+Five stale counts were live in the documents at that point, including one in the recipe — a customer-facing
+artifact — which is a contract violation by the card's own F3 definition. They survived because a single "each"
+anywhere in a sentence disabled the total check for that whole sentence, because the noun whitelist was a list and
+a list is a thing to walk around, and because the self-test trigger matched "planted" but not "plants". All three
+are scoped or widened now, and the sentences are corrected.
+
+The property suite was also thinner than its own names claimed. `G14` said "a supplied source label is preserved"
+and checked one of the two gates. `G16` said "each vote channel" and checked two of three. `G15` carried a
+tolerance nine times coarser than its own sweep, so a threshold could move without it noticing, and it asserted
+`consider_floor` as a Ch.11 value when the scorer marks it `[VERIFY]` — a property about provenance discipline
+dressing a placeholder as a chapter-pinned constant. All three are widened, `G15` now also hits the boundary
+exactly (a swept grid cannot see `>=` become `>`), and `G17` covers the soft-spot demotion, which had no coverage
+at all because every fixture in the suite carried tier `Proven`.
+
+**And defect 2 was only half fixed for four drafts.** The trace stopped claiming a record produced a defaulted
+gate; the `reason` string a human actually reads went on saying "gates healthy" about that same gate. I had
+written in this attestation that the old transcript "does not reproduce today" — three of its four lines did.
+`G12` now pins the sentence as well as the trace. Seventeen properties, fifteen mutants.

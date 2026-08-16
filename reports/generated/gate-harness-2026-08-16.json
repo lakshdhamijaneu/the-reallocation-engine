@@ -1,5 +1,5 @@
 {
-  "generated": "2026-08-16T20:17:30.007Z",
+  "generated": "2026-08-16T20:59:16.345Z",
   "subject": "scripts/score/role-scorer.mjs",
   "properties": [
     {
@@ -88,7 +88,7 @@
     },
     {
       "id": "G15",
-      "name": "the Apply and Consider boundaries sit where Ch.11 puts them, not where CONFIG says",
+      "name": "the Apply boundary sits where Ch.11 puts it, and the Consider floor has not drifted from its shipped placeholder",
       "chapter": "Ch.11 — decision threshold near 0.3",
       "pass": true,
       "failure": null
@@ -97,6 +97,13 @@
       "id": "G16",
       "name": "each vote channel contributes exactly the weight Ch.11 pins to it",
       "chapter": "Ch.11 — sponsorship 0.35, fit 0.30",
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "G17",
+      "name": "an above-threshold score with a soft spot is demoted to Consider, and the reason says which",
+      "chapter": "Ch.11 — sponsorship tier and timeline soften a recommendation short of blocking it",
       "pass": true,
       "failure": null
     },
@@ -115,9 +122,20 @@
       "failure": null
     }
   ],
-  "properties_total": 16,
-  "properties_passed": 16,
+  "properties_total": 17,
+  "properties_passed": 17,
   "mutants": [
+    {
+      "id": "M15",
+      "name": "the soft-spot demotion is removed, so a weak tier recommends Apply",
+      "why": "an unproven sponsorship signal would be presented with the same confidence as a proven one",
+      "applied": true,
+      "killed": true,
+      "killed_by": [
+        "G17"
+      ],
+      "first_failure": "sponsorship tier \"Likely\" scored 0.555 and gave Apply; a soft tier must demote to Consider"
+    },
     {
       "id": "M12",
       "name": "a supplied provenance label is overwritten with \"record\"",
@@ -136,9 +154,11 @@
       "applied": true,
       "killed": true,
       "killed_by": [
-        "G15"
+        "G15",
+        "G17",
+        "G12"
       ],
-      "first_failure": "no composite in [0,1] produced an Apply — the Apply band has vanished"
+      "first_failure": "a composite of exactly 0.30 gave Consider; Ch.11's threshold is inclusive, so it must Apply"
     },
     {
       "id": "M14",
@@ -149,7 +169,7 @@
       "killed_by": [
         "G16"
       ],
-      "first_failure": "sponsorship alone at p=1 contributes 0.3, expected the Ch.11 weight 0.35"
+      "first_failure": "sponsorship alone at p=1 contributes 0.3, expected 0.35 — the weight Ch.11 pins"
     },
     {
       "id": "M1",
@@ -292,8 +312,8 @@
       "first_failure": "vote \"sponsorship\" carried source \"unknown\", not in {record, model-judgment, your-input, missing}"
     }
   ],
-  "mutants_total": 14,
-  "mutants_killed": 14,
+  "mutants_total": 15,
+  "mutants_killed": 15,
   "mutants_survived": 0,
   "mutants_not_applied": 0,
   "ok": true
