@@ -81,6 +81,8 @@ A fifth hole surfaced without any injection at all. The checker flagged a senten
 
 ```
 $ git diff upstream/main...HEAD --name-only
+data/examples/role-scores.json
+data/examples/role-scores.md
 logs/RUN_LOG.md
 package.json
 recipes/case-gate-behavior-harness.md
@@ -102,7 +104,7 @@ $ grep -rilE "@(gmail|northeastern|yahoo|outlook)\." $(git diff upstream/main...
 0
 ```
 
-13 files, every one belonging to this contribution. No `data/ats/` path, no `private/` path, no email address, no generated user-specific artifact. The harness reads exactly two things from disk — the source of the scorer it is testing and `data/examples/ch11-roles.json` — and `check-doc-counts.mjs` additionally patches and restores `role-scorer.mjs`, verifying the restore byte-for-byte before exiting. Neither has network access or a third-party dependency.
+15 files, every one belonging to this contribution. No `data/ats/` path, no `private/` path, no email address, no generated user-specific artifact. The harness reads exactly two things from disk — the source of the scorer it is testing and `data/examples/ch11-roles.json` — and `check-doc-counts.mjs` additionally patches and restores `role-scorer.mjs`, verifying the restore byte-for-byte before exiting. Neither has network access or a third-party dependency.
 
 **(b) Honesty — PASS.** The harness emits only values it counted during the run it is reporting. It has no field that could misrepresent status: it reports a mutation score rather than a pass badge precisely because a badge lets a suite that tests nothing look identical to a suite that tests everything. Where it cannot decide something — scorer bug vs harness bug — it prints the failure and exits non-zero rather than guessing.
 

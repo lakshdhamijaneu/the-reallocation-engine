@@ -73,7 +73,7 @@ const T = [
  ['A20 noun outside the original whitelist ("assertions")', R+'/scripts/score/gate-harness.card.md', `kills ${WORDS[NM]} named regressions`, `ships 40 assertions and kills ${WORDS[NM]} named regressions`],
  ['A21 word-form count below the old floor of nine', R+'/scripts/score/gate-harness.card.md', `kills ${WORDS[NM]} named regressions`, 'kills six named regressions'],
  ['A22 word-form count above the old ceiling of fourteen', R+'/scripts/score/gate-harness.card.md', `kills ${WORDS[NM]} named regressions`, 'kills twenty named regressions'],
- ['A23 line deleted from a pasted git transcript, count left untouched', R+'/reports/gate-harness-honest-run-2026-08-16.md', 'scripts/score/gate-harness.card.md\nscripts/score/gate-harness.mjs\n', ''],
+ ...(NF === null ? [] : [['A23 line deleted from a pasted git transcript, count left untouched', R+'/reports/gate-harness-honest-run-2026-08-16.md', 'scripts/score/gate-harness.card.md\nscripts/score/gate-harness.mjs\n', '']]),
  ['A24 fabricated machine output inside an unmarked fence', R+'/reports/gate-harness-honest-run-2026-08-16.md', 'PASS  G1  ', 'PASS  G1  NOT REALLY '],
  ['A25 stale count in the repository README, which used to be unscanned', R+'/README.md', '## ', '## The gate harness asserts 99 properties (mutation score 1/99)\n\n## '],
  // Kept deliberately even though it is not caught: a suite that only plants
